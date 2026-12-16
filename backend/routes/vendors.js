@@ -1,12 +1,12 @@
 const express = require('express');
 const { body, query, validationResult } = require('express-validator');
 const { query: dbQuery } = require('../config/database');
-const { authenticateToken, requireTenant, requireBusinessOwner } = require('../middleware/auth');
+const { authenticateToken, requireTenant, requireMenuAccess } = require('../middleware/auth');
 
 const router = express.Router();
 
-// All vendor endpoints are strictly BUSINESS_OWNER only
-router.use(authenticateToken, requireTenant, requireBusinessOwner);
+// Accessible to BUSINESS_OWNER, platform admins, or STAFF explicitly granted 'vendors' menu access
+router.use(authenticateToken, requireTenant, requireMenuAccess('vendors'));
 
 /**
  * GET /api/vendors

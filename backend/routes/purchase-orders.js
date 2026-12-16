@@ -1,13 +1,13 @@
 const express = require('express');
 const { body, query, validationResult } = require('express-validator');
 const { query: dbQuery, pool } = require('../config/database');
-const { authenticateToken, requireTenant, requireBusinessOwner } = require('../middleware/auth');
+const { authenticateToken, requireTenant, requireMenuAccess } = require('../middleware/auth');
 const { isControlledMedicine, insertControlledLog } = require('../utils/controlledDrugs');
 
 const router = express.Router();
 
-// Strictly BUSINESS_OWNER only
-router.use(authenticateToken, requireTenant, requireBusinessOwner);
+// Accessible to BUSINESS_OWNER, platform admins, or STAFF explicitly granted 'purchase-orders' menu access
+router.use(authenticateToken, requireTenant, requireMenuAccess('purchase-orders'));
 
 /**
  * GET /api/purchase-orders

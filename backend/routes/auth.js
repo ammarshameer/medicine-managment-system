@@ -5,6 +5,7 @@ const { body, validationResult } = require('express-validator');
 const { query } = require('../config/database');
 const { authenticateToken } = require('../middleware/auth');
 const { isValidPhone } = require('../utils/validators');
+const { parseMenuAccess, getEffectiveMenuAccess } = require('../utils/menuAccess');
 const router = express.Router();
 
 // Register endpoint for customers (with business code)
@@ -147,9 +148,10 @@ router.post('/register', [
   }
 });
 
-// Login endpoint
+// Login endpoint (supports email or employee username)
 router.post('/login', [
-  body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
+  body('email').optional().trim(),
+  body('username').optional().trim(),
   body('password').notEmpty().withMessage('Password is required'),
   body('remember').optional().isBoolean().withMessage('Remember must be a boolean')
 ], async (req, res) => {
@@ -163,36 +165,57 @@ router.post('/login', [
       });
     }
 
-    const { email, password, remember = false } = req.body;
+    const rawIdentifier = (req.body.username || req.body.email || '').trim();
+    const { password, remember = false } = req.body;
 
-    // Find user by email (include BusinessId)
+    if (!rawIdentifier) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email or username is required'
+      });
+    }
+
+    const identifier = rawIdentifier.toLowerCase();
+
+    // Find user by email or username (include BusinessId, Username, MenuAccess)
     const users = await query(
-      'SELECT UserId, BusinessId, Name, Email, Phone, PasswordHash, Role, IsActive FROM Users WHERE Email = ?',
-      [email]
+      `SELECT UserId, BusinessId, Name, Email, Username, Phone, PasswordHash, Role, MenuAccess, IsActive
+       FROM Users
+       WHERE LOWER(Email) = ? OR LOWER(Username) = ?`,
+      [identifier, identifier]
     );
 
     if (users.length === 0) {
       return res.status(401).json({
         success: false,
-        message: 'Invalid email or password'
+        message: 'Invalid username/email or password'
       });
     }
 
-    const user = users[0];
-
-    if (!user.IsActive) {
-      return res.status(401).json({
-        success: false,
-        message: 'Account is deactivated'
-      });
+    let user = null;
+    let matchedInactive = false;
+    for (const candidate of users) {
+      const ok = await bcrypt.compare(password, candidate.PasswordHash);
+      if (ok) {
+        if (!candidate.IsActive) {
+          matchedInactive = true;
+          continue;
+        }
+        user = candidate;
+        break;
+      }
     }
 
-    // Verify password
-    const isPasswordValid = await bcrypt.compare(password, user.PasswordHash);
-    if (!isPasswordValid) {
+    if (!user) {
+      if (matchedInactive) {
+        return res.status(401).json({
+          success: false,
+          message: 'Account is deactivated'
+        });
+      }
       return res.status(401).json({
         success: false,
-        message: 'Invalid email or password'
+        message: 'Invalid username/email or password'
       });
     }
 
@@ -245,8 +268,11 @@ router.post('/login', [
           businessId: user.BusinessId,
           name: user.Name,
           email: user.Email,
+          username: user.Username || null,
           phone: user.Phone,
           role: user.Role,
+          menuAccess: getEffectiveMenuAccess(user),
+          customMenuAccess: parseMenuAccess(user.MenuAccess),
           isActive: user.IsActive,
           business: businessConfig
         },
@@ -390,9 +416,9 @@ router.get('/verify', async (req, res) => {
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     
-    // Verify user exists and is active (include BusinessId)
+    // Verify user exists and is active (include BusinessId, Username, MenuAccess)
     const users = await query(
-      'SELECT UserId, BusinessId, Name, Email, Phone, Role, IsActive FROM Users WHERE UserId = ?',
+      'SELECT UserId, BusinessId, Name, Email, Username, Phone, Role, MenuAccess, IsActive FROM Users WHERE UserId = ?',
       [decoded.userId]
     );
 
@@ -441,8 +467,11 @@ router.get('/verify', async (req, res) => {
           businessId: user.BusinessId,
           name: user.Name,
           email: user.Email,
+          username: user.Username || null,
           phone: user.Phone,
           role: user.Role,
+          menuAccess: getEffectiveMenuAccess(user),
+          customMenuAccess: parseMenuAccess(user.MenuAccess),
           isActive: user.IsActive,
           business: businessConfig
         }

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from '../i18n';
+import { getUserMenuAccess } from '../utils/menuAccess';
 import {
   LayoutDashboard,
   Calculator,
@@ -44,32 +45,27 @@ export const Layout = ({ children }) => {
 
   // Navigation for Business Owners (Full features)
   const businessOwnerNavigation = [
-    { name: t('Dashboard'), href: '/dashboard', icon: LayoutDashboard },
-    { name: t('POS Counter'), href: '/pos', icon: Calculator, badge: t('Active') },
-    { name: t('Medicines'), href: '/medicines', icon: Pill },
-    { name: t('Orders'), href: '/orders', icon: ShoppingCart },
-    { name: t('Prescriptions'), href: '/prescriptions', icon: FileText },
-    { name: t('Inventory'), href: '/inventory', icon: Package },
-    { name: t('Vendors'), href: '/vendors', icon: Truck },
-    { name: t('Purchase Orders'), href: '/purchase-orders', icon: ClipboardList },
-    { name: t('HRMS & Payroll'), href: '/hrms', icon: UserCheck },
-    { name: t('Staff & Users'), href: '/users', icon: Users },
-    { name: t('Categories'), href: '/categories', icon: Tag },
-    { name: t('Reports'), href: '/reports', icon: BarChart3 },
-    { name: t('Compliance Logs'), href: '/compliance', icon: ShieldCheck },
-    { name: t('Settings'), href: '/settings', icon: SettingsIcon },
+    { key: 'dashboard', name: t('Dashboard'), href: '/dashboard', icon: LayoutDashboard },
+    { key: 'pos', name: t('POS Counter'), href: '/pos', icon: Calculator, badge: t('Active') },
+    { key: 'medicines', name: t('Medicines'), href: '/medicines', icon: Pill },
+    { key: 'orders', name: t('Orders'), href: '/orders', icon: ShoppingCart },
+    { key: 'prescriptions', name: t('Prescriptions'), href: '/prescriptions', icon: FileText },
+    { key: 'inventory', name: t('Inventory'), href: '/inventory', icon: Package },
+    { key: 'vendors', name: t('Vendors'), href: '/vendors', icon: Truck },
+    { key: 'purchase-orders', name: t('Purchase Orders'), href: '/purchase-orders', icon: ClipboardList },
+    { key: 'hrms', name: t('HRMS & Payroll'), href: '/hrms', icon: UserCheck },
+    { key: 'users', name: t('Staff & Users'), href: '/users', icon: Users },
+    { key: 'categories', name: t('Categories'), href: '/categories', icon: Tag },
+    { key: 'reports', name: t('Reports'), href: '/reports', icon: BarChart3 },
+    { key: 'compliance', name: t('Compliance Logs'), href: '/compliance', icon: ShieldCheck },
+    { key: 'settings', name: t('Settings'), href: '/settings', icon: SettingsIcon },
   ];
 
-  // Navigation for Staff (Operational only - no financial/salary data)
-  const staffNavigation = [
-    { name: t('Dashboard'), href: '/dashboard', icon: LayoutDashboard },
-    { name: t('POS Counter'), href: '/pos', icon: Calculator, badge: t('Active') },
-    { name: t('Medicines'), href: '/medicines', icon: Pill },
-    { name: t('Orders'), href: '/orders', icon: ShoppingCart },
-    { name: t('Customers'), href: '/users', icon: Users },
-    { name: t('Prescriptions'), href: '/prescriptions', icon: FileText },
-    { name: t('Inventory'), href: '/inventory', icon: Package },
-  ];
+  // Dynamic navigation for Staff based on Business Owner's granted menu access
+  const staffAllowedMenus = getUserMenuAccess(user);
+  const staffNavigation = businessOwnerNavigation
+    .filter((item) => staffAllowedMenus.includes(item.key))
+    .map((item) => (item.key === 'users' ? { ...item, name: t('Customers') } : item));
 
   // Navigation for Super Admin
   const superAdminNavigation = [

@@ -3,6 +3,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Pill, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { getDefaultHomePath } from '../utils/menuAccess';
 
 export const Login = () => {
   const { t } = useTranslation();
@@ -12,10 +13,10 @@ const [formData, setFormData] = useState({
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const { login, isAuthenticated, user } = useAuth();
+  const { login, isAuthenticated, user, activeBusinessId } = useAuth();
 
   if (isAuthenticated) {
-    return <Navigate to={user?.role === 'SUPER_ADMIN' ? '/super-admin/dashboard' : '/dashboard'} replace />;
+    return <Navigate to={getDefaultHomePath(user, activeBusinessId)} replace />;
   }
 
   const handleChange = (e) => {
@@ -60,16 +61,16 @@ const [formData, setFormData] = useState({
           <div className="rounded-md shadow-sm -space-y-px">
             <div>
               <label htmlFor="email" className="sr-only">
-                {t('Email address')}
+                {t('Username or Email address')}
               </label>
               <input
                 id="email"
                 name="email"
-                type="email"
-                autoComplete="email"
+                type="text"
+                autoComplete="username"
                 required
                 className="relative block w-full appearance-none rounded-none rounded-t-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:z-10 focus:border-primary-500 focus:outline-none focus:ring-primary-500 sm:text-sm"
-                placeholder={t('Email address')}
+                placeholder={t('Username or Email address')}
                 value={formData.email}
                 onChange={handleChange}
               />

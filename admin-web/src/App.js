@@ -25,6 +25,7 @@ import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
 import { SuperAdminBusinesses } from './pages/SuperAdminBusinesses';
 import { SuperAdminBusinessDetails } from './pages/SuperAdminBusinessDetails';
 import { SuperAdminBusinessForm } from './pages/SuperAdminBusinessForm';
+import { getDefaultHomePath } from './utils/menuAccess';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -36,12 +37,8 @@ const queryClient = new QueryClient({
 });
 
 const HomeRedirect = () => {
-  const { isPlatformAdmin, activeBusinessId } = useAuth();
-  // A platform admin with a selected business belongs in that tenant's view.
-  if (isPlatformAdmin && !activeBusinessId) {
-    return <Navigate to="/super-admin/dashboard" replace />;
-  }
-  return <Navigate to="/dashboard" replace />;
+  const { user, activeBusinessId } = useAuth();
+  return <Navigate to={getDefaultHomePath(user, activeBusinessId)} replace />;
 };
 
 function App() {
@@ -61,72 +58,21 @@ function App() {
                       <Routes>
                         <Route path="/" element={<HomeRedirect />} />
 
-                        {/* Routes accessible to both BUSINESS_OWNER and STAFF */}
-                        <Route path="/dashboard" element={<Dashboard />} />
-                        <Route path="/pos" element={<POS />} />
-                        <Route path="/medicines" element={<Medicines />} />
-                        <Route path="/orders" element={<Orders />} />
-                        <Route path="/users" element={<Users />} />
-                        <Route path="/prescriptions" element={<Prescriptions />} />
-                        <Route path="/inventory" element={<Inventory />} />
-
-                        {/* Routes restricted strictly to BUSINESS_OWNER (Staff redirected) */}
-                        <Route
-                          path="/vendors"
-                          element={
-                            <ProtectedRoute allowedRoles={['BUSINESS_OWNER']}>
-                              <Vendors />
-                            </ProtectedRoute>
-                          }
-                        />
-                        <Route
-                          path="/purchase-orders"
-                          element={
-                            <ProtectedRoute allowedRoles={['BUSINESS_OWNER']}>
-                              <PurchaseOrders />
-                            </ProtectedRoute>
-                          }
-                        />
-                        <Route
-                          path="/hrms"
-                          element={
-                            <ProtectedRoute allowedRoles={['BUSINESS_OWNER']}>
-                              <HRMS />
-                            </ProtectedRoute>
-                          }
-                        />
-                        <Route
-                          path="/categories"
-                          element={
-                            <ProtectedRoute allowedRoles={['BUSINESS_OWNER']}>
-                              <Categories />
-                            </ProtectedRoute>
-                          }
-                        />
-                        <Route
-                          path="/reports"
-                          element={
-                            <ProtectedRoute allowedRoles={['BUSINESS_OWNER']}>
-                              <Reports />
-                            </ProtectedRoute>
-                          }
-                        />
-                        <Route
-                          path="/compliance"
-                          element={
-                            <ProtectedRoute allowedRoles={['BUSINESS_OWNER']}>
-                              <Compliance />
-                            </ProtectedRoute>
-                          }
-                        />
-                        <Route
-                          path="/settings"
-                          element={
-                            <ProtectedRoute allowedRoles={['BUSINESS_OWNER']}>
-                              <Settings />
-                            </ProtectedRoute>
-                          }
-                        />
+                        {/* Business routes governed by Business Owner menu access permissions */}
+                        <Route path="/dashboard" element={<ProtectedRoute menuKey="dashboard"><Dashboard /></ProtectedRoute>} />
+                        <Route path="/pos" element={<ProtectedRoute menuKey="pos"><POS /></ProtectedRoute>} />
+                        <Route path="/medicines" element={<ProtectedRoute menuKey="medicines"><Medicines /></ProtectedRoute>} />
+                        <Route path="/orders" element={<ProtectedRoute menuKey="orders"><Orders /></ProtectedRoute>} />
+                        <Route path="/users" element={<ProtectedRoute menuKey="users"><Users /></ProtectedRoute>} />
+                        <Route path="/prescriptions" element={<ProtectedRoute menuKey="prescriptions"><Prescriptions /></ProtectedRoute>} />
+                        <Route path="/inventory" element={<ProtectedRoute menuKey="inventory"><Inventory /></ProtectedRoute>} />
+                        <Route path="/vendors" element={<ProtectedRoute menuKey="vendors"><Vendors /></ProtectedRoute>} />
+                        <Route path="/purchase-orders" element={<ProtectedRoute menuKey="purchase-orders"><PurchaseOrders /></ProtectedRoute>} />
+                        <Route path="/hrms" element={<ProtectedRoute menuKey="hrms"><HRMS /></ProtectedRoute>} />
+                        <Route path="/categories" element={<ProtectedRoute menuKey="categories"><Categories /></ProtectedRoute>} />
+                        <Route path="/reports" element={<ProtectedRoute menuKey="reports"><Reports /></ProtectedRoute>} />
+                        <Route path="/compliance" element={<ProtectedRoute menuKey="compliance"><Compliance /></ProtectedRoute>} />
+                        <Route path="/settings" element={<ProtectedRoute menuKey="settings"><Settings /></ProtectedRoute>} />
 
                         {/* Super Admin Routes */}
                         <Route path="/super-admin" element={<Navigate to="/super-admin/dashboard" replace />} />

@@ -49,11 +49,13 @@ CREATE TABLE Users (
     BusinessId INT,
     Name VARCHAR(100) NOT NULL,
     Email VARCHAR(100) NOT NULL,
+    Username VARCHAR(60) NULL,
     Phone VARCHAR(20),
     EmiratesId VARCHAR(20) NULL,
     NationalIdLast4 VARCHAR(4) NULL,
     PasswordHash VARCHAR(255) NOT NULL,
     Role ENUM('SUPER_ADMIN', 'SUPPORT', 'BUSINESS_OWNER', 'CUSTOMER', 'STAFF') NOT NULL DEFAULT 'CUSTOMER',
+    MenuAccess JSON NULL,
     IsActive BOOLEAN DEFAULT TRUE,
     ProfileImage VARCHAR(255),
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -63,6 +65,7 @@ CREATE TABLE Users (
     INDEX idx_email (Email),
     INDEX idx_phone (Phone),
     INDEX idx_role (Role),
+    UNIQUE KEY unique_username (Username),
     UNIQUE KEY unique_business_email (BusinessId, Email)
 );
 

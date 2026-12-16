@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { query } = require('../config/database');
+const { parseMenuAccess, getEffectiveMenuAccess, hasMenuAccess } = require('../utils/menuAccess');
 
 // Platform administrators can work across tenants. SUPPORT is a hidden role
 // reserved for the platform owner; it is never shown in business user lists.
@@ -37,9 +38,9 @@ const authenticateToken = async (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     
-    // Verify user exists and is active (include BusinessId for tenant isolation)
+    // Verify user exists and is active (include BusinessId, Username, MenuAccess for tenant & menu isolation)
     const users = await query(
-      'SELECT UserId, BusinessId, Name, Email, Role, IsActive FROM Users WHERE UserId = ?',
+      'SELECT UserId, BusinessId, Name, Email, Username, Role, MenuAccess, IsActive FROM Users WHERE UserId = ?',
       [decoded.userId]
     );
     
@@ -59,6 +60,9 @@ const authenticateToken = async (req, res, next) => {
 
     req.user = users[0];
     req.user.businessId = users[0].BusinessId;
+    req.user.username = users[0].Username || null;
+    req.user.customMenuAccess = parseMenuAccess(users[0].MenuAccess);
+    req.user.menuAccess = getEffectiveMenuAccess(users[0]);
 
     // A platform admin can select the tenant to operate on with X-Business-Id.
     // The selected id becomes the effective businessId for the rest of the
@@ -185,6 +189,36 @@ const requireCustomer = requireRole(['CUSTOMER']);
 const requireStaff = requireRole(['STAFF']);
 const requireBusinessAccess = requireRole(['BUSINESS_OWNER', 'STAFF', 'SUPER_ADMIN', 'SUPPORT']);
 
+// Menu-based access control: Business Owners & Platform Admins always pass;
+// STAFF pass only if the Business Owner granted them access to `menuKey`.
+const requireMenuAccess = (menuKey) => {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required'
+      });
+    }
+
+    if (
+      req.user.Role === 'BUSINESS_OWNER' ||
+      req.user.Role === 'SUPPORT' ||
+      req.user.Role === 'SUPER_ADMIN'
+    ) {
+      return next();
+    }
+
+    if (req.user.Role === 'STAFF' && hasMenuAccess(req.user, menuKey)) {
+      return next();
+    }
+
+    return res.status(403).json({
+      success: false,
+      message: 'Insufficient permissions'
+    });
+  };
+};
+
 // Legacy compatibility (map old roles to new structure)
 const requireAdmin = requireRole(['SUPER_ADMIN', 'SUPPORT', 'BUSINESS_OWNER', 'STAFF']);
 
@@ -192,6 +226,7 @@ module.exports = {
   authenticateToken,
   requireTenant,
   requireRole,
+  requireMenuAccess,
   isPlatformAdmin,
   resolveBusinessId,
   requirePlatformAdmin,

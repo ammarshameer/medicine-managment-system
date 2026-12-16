@@ -2,7 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { body, query, validationResult } = require('express-validator');
 const { query: dbQuery } = require('../config/database');
-const { authenticateToken, requireTenant, requireBusinessAccess, requireBusinessOwner, requireBusinessOwnerAccess } = require('../middleware/auth');
+const { authenticateToken, requireTenant, requireBusinessAccess, requireBusinessOwner, requireBusinessOwnerAccess, requireMenuAccess } = require('../middleware/auth');
 const { isControlledMedicine, insertControlledLog } = require('../utils/controlledDrugs');
 const router = express.Router();
 
@@ -995,7 +995,7 @@ router.post('/inventory/destroy', authenticateToken, requireTenant, requireBusin
  * GET /api/admin/reports/sales
  * Sales reporting strictly tenant scoped (BUSINESS_OWNER only)
  */
-router.get('/reports/sales', authenticateToken, requireTenant, requireBusinessOwner, [
+router.get('/reports/sales', authenticateToken, requireTenant, requireMenuAccess('reports'), [
   query('startDate').isISO8601().withMessage('Invalid start date format'),
   query('endDate').isISO8601().withMessage('Invalid end date format')
 ], async (req, res) => {
@@ -1081,7 +1081,7 @@ router.get('/reports/sales', authenticateToken, requireTenant, requireBusinessOw
  * GET /api/admin/settings
  * Get business profile, localization, and tax settings (BUSINESS_OWNER only)
  */
-router.get('/settings', authenticateToken, requireTenant, requireBusinessOwner, async (req, res) => {
+router.get('/settings', authenticateToken, requireTenant, requireMenuAccess('settings'), async (req, res) => {
   try {
     const businessId = req.user.businessId;
     const businesses = await dbQuery(
@@ -1139,7 +1139,7 @@ router.get('/settings', authenticateToken, requireTenant, requireBusinessOwner, 
  * PUT /api/admin/settings
  * Update business profile, localization, and tax settings (BUSINESS_OWNER only)
  */
-router.put('/settings', authenticateToken, requireTenant, requireBusinessOwner, [
+router.put('/settings', authenticateToken, requireTenant, requireMenuAccess('settings'), [
   body('businessName').optional().trim().notEmpty(),
   body('legalName').optional().trim(),
   body('phone').optional().trim(),
@@ -1221,7 +1221,7 @@ router.put('/settings', authenticateToken, requireTenant, requireBusinessOwner, 
  * GET /api/admin/compliance/controlled-logs
  * Controlled substances dispensation audit trail (Strictly BUSINESS_OWNER only)
  */
-router.get('/compliance/controlled-logs', authenticateToken, requireTenant, requireBusinessOwner, [
+router.get('/compliance/controlled-logs', authenticateToken, requireTenant, requireMenuAccess('compliance'), [
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
   query('medicineId').optional().isInt(),

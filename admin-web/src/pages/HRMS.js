@@ -18,10 +18,17 @@ import {
   Loader2,
   UserPlus,
   Link as LinkIcon,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Shield
 } from 'lucide-react';
 import { useCurrency } from '../utils/formatCurrency';
 import { useTranslation } from '../i18n';
+import {
+  MENU_DEFINITIONS,
+  ALL_MENU_KEYS,
+  DEFAULT_STAFF_MENUS,
+  MENU_PRESETS
+} from '../utils/menuAccess';
 
 export const HRMS = () => {
   const { t } = useTranslation();
@@ -42,10 +49,12 @@ const { currency, format } = useCurrency();
   const [empForm, setEmpForm] = useState({
     userId: '',
     name: '',
+    username: '',
     email: '',
     password: '',
     phone: '',
     role: 'STAFF',
+    menuAccess: [...DEFAULT_STAFF_MENUS],
     designation: '',
     department: 'Pharmacy',
     joiningDate: new Date().toISOString().slice(0, 10),
@@ -184,10 +193,12 @@ const { currency, format } = useCurrency();
     setEmpForm({
       userId: '',
       name: '',
+      username: '',
       email: '',
       password: '',
       phone: '',
       role: 'STAFF',
+      menuAccess: [...DEFAULT_STAFF_MENUS],
       designation: '',
       department: 'Pharmacy',
       joiningDate: new Date().toISOString().slice(0, 10),
@@ -202,10 +213,12 @@ const { currency, format } = useCurrency();
     setEmpForm({
       userId: emp.userId,
       name: emp.name,
+      username: emp.username || '',
       email: emp.email,
       password: '',
       phone: emp.phone || '',
       role: emp.role,
+      menuAccess: Array.isArray(emp.menuAccess) ? [...emp.menuAccess] : [...DEFAULT_STAFF_MENUS],
       designation: emp.designation,
       department: emp.department || 'Pharmacy',
       joiningDate: emp.joiningDate ? new Date(emp.joiningDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
@@ -215,12 +228,25 @@ const { currency, format } = useCurrency();
     setEmployeeModalOpen(true);
   };
 
+  const toggleMenuAccess = (menuKey) => {
+    setEmpForm((prev) => {
+      const current = prev.menuAccess || [];
+      const exists = current.includes(menuKey);
+      return {
+        ...prev,
+        menuAccess: exists ? current.filter((k) => k !== menuKey) : [...current, menuKey]
+      };
+    });
+  };
+
   const handleEmpSubmit = (e) => {
     e.preventDefault();
     if (!empForm.designation.trim()) {
       toast.error('Designation is required');
       return;
     }
+
+    const menuAccessPayload = empForm.role === 'BUSINESS_OWNER' ? null : (empForm.menuAccess || []);
 
     if (!editingEmployee) {
       if (addMode === 'link_existing') {
@@ -231,6 +257,9 @@ const { currency, format } = useCurrency();
         saveEmployeeMutation.mutate({
           mode: 'link_existing',
           userId: parseInt(empForm.userId, 10),
+          ...(empForm.username.trim() ? { username: empForm.username.trim() } : {}),
+          role: empForm.role,
+          menuAccess: menuAccessPayload,
           designation: empForm.designation,
           department: empForm.department,
           joiningDate: empForm.joiningDate,
@@ -238,17 +267,19 @@ const { currency, format } = useCurrency();
           employmentStatus: empForm.employmentStatus
         });
       } else {
-        if (!empForm.name || !empForm.email || !empForm.password) {
-          toast.error('Name, email, and password are required for new user');
+        if (!empForm.name || (!empForm.email.trim() && !empForm.username.trim()) || !empForm.password) {
+          toast.error('Name, username or email, and password are required for new user');
           return;
         }
         saveEmployeeMutation.mutate({
           mode: 'new_user',
           name: empForm.name,
-          email: empForm.email,
+          ...(empForm.username.trim() ? { username: empForm.username.trim() } : {}),
+          ...(empForm.email.trim() ? { email: empForm.email.trim() } : {}),
           password: empForm.password,
           phone: empForm.phone,
           role: empForm.role,
+          menuAccess: menuAccessPayload,
           designation: empForm.designation,
           department: empForm.department,
           joiningDate: empForm.joiningDate,
@@ -259,8 +290,10 @@ const { currency, format } = useCurrency();
     } else {
       saveEmployeeMutation.mutate({
         name: empForm.name,
+        username: empForm.username.trim(),
         phone: empForm.phone,
         role: empForm.role,
+        menuAccess: menuAccessPayload,
         ...(empForm.password ? { password: empForm.password } : {}),
         designation: empForm.designation,
         department: empForm.department,
@@ -416,6 +449,7 @@ const { currency, format } = useCurrency();
                       <th className="px-6 py-3">{t('Employee Name')}</th>
                       <th className="px-6 py-3">{t('Designation & Dept')}</th>
                       <th className="px-6 py-3">{t('System Role')}</th>
+                      <th className="px-6 py-3">{t('Menu Access')}</th>
                       <th className="px-6 py-3">{t('Base Salary')}</th>
                       <th className="px-6 py-3">{t('Joining Date')}</th>
                       <th className="px-6 py-3">{t('Status')}</th>
@@ -426,7 +460,14 @@ const { currency, format } = useCurrency();
                     {employees.map((emp) => (
                       <tr key={emp.id} className="hover:bg-gray-50 transition-colors">
                         <td className="px-6 py-4">
-                          <div className="font-bold text-gray-900">{emp.name}</div>
+                          <div className="font-bold text-gray-900 flex items-center gap-2">
+                            <span>{emp.name}</span>
+                            {emp.username && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-mono">
+                                @{emp.username}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-gray-500">{emp.email} {emp.phone && `• ${emp.phone}`}</div>
                         </td>
                         <td className="px-6 py-4">
@@ -437,6 +478,32 @@ const { currency, format } = useCurrency();
                           <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-gray-100 text-gray-800">
                             {emp.role}
                           </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          {emp.role === 'BUSINESS_OWNER' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-purple-100 text-purple-800">
+                              {t('All Menus')}
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1 max-w-[220px]">
+                              {(emp.menuAccess || []).slice(0, 3).map((key) => {
+                                const def = MENU_DEFINITIONS.find((m) => m.key === key);
+                                return (
+                                  <span key={key} className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-medium">
+                                    {t(def ? def.label : key)}
+                                  </span>
+                                );
+                              })}
+                              {(emp.menuAccess || []).length > 3 && (
+                                <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 text-[11px] font-medium">
+                                  +{(emp.menuAccess || []).length - 3}
+                                </span>
+                              )}
+                              {(emp.menuAccess || []).length === 0 && (
+                                <span className="text-xs text-gray-400">{t('No menus')}</span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="px-6 py-4 font-bold text-gray-900">
                           {format(emp.salary)}
@@ -693,28 +760,64 @@ const { currency, format } = useCurrency();
             <form onSubmit={handleEmpSubmit} className="space-y-3 text-xs">
               {/* If Link Existing User Mode */}
               {!editingEmployee && addMode === 'link_existing' ? (
-                <div>
-                  <label className="font-semibold text-gray-700 block mb-1">
-                    {t('Select Registered User')} <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    required
-                    value={empForm.userId}
-                    onChange={(e) => setEmpForm({ ...empForm, userId: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-                  >
-                    <option value="">{t('-- Choose User without Employee Profile --')}</option>
-                    {unlinkedUsersData?.map(u => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({u.email}{t(') - Current Role:')} {u.role}
-                      </option>
-                    ))}
-                  </select>
-                  {unlinkedUsersData?.length === 0 && (
-                    <p className="text-[11px] text-amber-600 mt-1">
-                      {t('No unlinked users found. Switch to "Create New Account" to register a new employee.')}
-                    </p>
-                  )}
+                <div className="space-y-3">
+                  <div>
+                    <label className="font-semibold text-gray-700 block mb-1">
+                      {t('Select Registered User')} <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      required
+                      value={empForm.userId}
+                      onChange={(e) => {
+                        const selected = unlinkedUsersData?.find((u) => String(u.id) === e.target.value);
+                        setEmpForm({
+                          ...empForm,
+                          userId: e.target.value,
+                          username: selected?.username || '',
+                          role: selected?.role === 'BUSINESS_OWNER' ? 'BUSINESS_OWNER' : 'STAFF',
+                          menuAccess: Array.isArray(selected?.menuAccess) && selected.menuAccess.length > 0
+                            ? [...selected.menuAccess]
+                            : [...DEFAULT_STAFF_MENUS]
+                        });
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                    >
+                      <option value="">{t('-- Choose User without Employee Profile --')}</option>
+                      {unlinkedUsersData?.map(u => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.email}{t(') - Current Role:')} {u.role}
+                        </option>
+                      ))}
+                    </select>
+                    {unlinkedUsersData?.length === 0 && (
+                      <p className="text-[11px] text-amber-600 mt-1">
+                        {t('No unlinked users found. Switch to "Create New Account" to register a new employee.')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-gray-700 block mb-1">{t('Login Username')}</label>
+                      <input
+                        type="text"
+                        placeholder={t('e.g. asim.cashier')}
+                        value={empForm.username}
+                        onChange={(e) => setEmpForm({ ...empForm, username: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-gray-700 block mb-1">{t('System Role')}</label>
+                      <select
+                        value={empForm.role}
+                        onChange={(e) => setEmpForm({ ...empForm, role: e.target.value })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                      >
+                        <option value="STAFF">{t('STAFF (Cashier / Pharmacist)')}</option>
+                        <option value="BUSINESS_OWNER">{t('BUSINESS_OWNER')}</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
               ) : (
                 /* New User Fields */
@@ -732,44 +835,71 @@ const { currency, format } = useCurrency();
                   </div>
 
                   {!editingEmployee ? (
-                    <div className="grid grid-cols-2 gap-3">
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="font-semibold text-gray-700 block mb-1">
+                            {t('Login Username')} <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder={t('e.g. asim.cashier')}
+                            value={empForm.username}
+                            onChange={(e) => setEmpForm({ ...empForm, username: e.target.value })}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold text-gray-700 block mb-1">{t('Password / PIN')} <span className="text-red-500">*</span></label>
+                          <input
+                            type="password"
+                            required
+                            minLength="4"
+                            placeholder={t('Min 4 characters / PIN')}
+                            value={empForm.password}
+                            onChange={(e) => setEmpForm({ ...empForm, password: e.target.value })}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                      </div>
                       <div>
-                        <label className="font-semibold text-gray-700 block mb-1">{t('Email')} <span className="text-red-500">*</span></label>
+                        <label className="font-semibold text-gray-700 block mb-1">
+                          {t('Email')} <span className="text-gray-400 font-normal">{t('(Optional if username is provided)')}</span>
+                        </label>
                         <input
                           type="email"
-                          required
                           placeholder={t('staff@pharmacy.com')}
                           value={empForm.email}
                           onChange={(e) => setEmpForm({ ...empForm, email: e.target.value })}
                           className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
                         />
                       </div>
+                    </>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="font-semibold text-gray-700 block mb-1">{t('Password / PIN')} <span className="text-red-500">*</span></label>
+                        <label className="font-semibold text-gray-700 block mb-1">{t('Login Username')}</label>
+                        <input
+                          type="text"
+                          placeholder={t('e.g. asim.cashier')}
+                          value={empForm.username}
+                          onChange={(e) => setEmpForm({ ...empForm, username: e.target.value })}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-semibold text-gray-700 block mb-1">
+                          {t('Reset Password')} <span className="text-gray-400 font-normal">{t('(Optional)')}</span>
+                        </label>
                         <input
                           type="password"
-                          required
                           minLength="4"
-                          placeholder={t('Min 4 digits / PIN')}
+                          placeholder={t('Leave blank to keep')}
                           value={empForm.password}
                           onChange={(e) => setEmpForm({ ...empForm, password: e.target.value })}
                           className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
                         />
                       </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <label className="font-semibold text-gray-700 block mb-1">
-                        {t('Reset Password / 4-Digit PIN')} <span className="text-gray-400 font-normal">{t('(Leave blank to keep unchanged)')}</span>
-                      </label>
-                      <input
-                        type="password"
-                        minLength="4"
-                        placeholder={t('Enter new 4+ digit PIN / password')}
-                        value={empForm.password}
-                        onChange={(e) => setEmpForm({ ...empForm, password: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
-                      />
                     </div>
                   )}
 
@@ -863,6 +993,80 @@ const { currency, format } = useCurrency();
                     <option value="Inactive">{t('Inactive')}</option>
                     <option value="Terminated">{t('Terminated')}</option>
                   </select>
+                </div>
+
+                {/* Menu Access Permissions */}
+                <div className="pt-3 border-t border-gray-100 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-gray-800 flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 text-blue-600" />
+                      {t('Menu Access Permissions')}
+                    </label>
+                    {empForm.role !== 'BUSINESS_OWNER' && (
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setEmpForm((prev) => ({ ...prev, menuAccess: [...ALL_MENU_KEYS] }))}
+                          className="text-blue-600 hover:underline font-semibold"
+                        >
+                          {t('Select All')}
+                        </button>
+                        <span className="text-gray-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setEmpForm((prev) => ({ ...prev, menuAccess: [] }))}
+                          className="text-gray-500 hover:underline font-semibold"
+                        >
+                          {t('Clear')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {empForm.role === 'BUSINESS_OWNER' ? (
+                    <p className="text-[11px] text-purple-700 bg-purple-50 border border-purple-100 rounded-lg px-3 py-2">
+                      {t('Business Owner role automatically has full access to all menus.')}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-1.5">
+                        {MENU_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setEmpForm((prev) => ({ ...prev, menuAccess: [...preset.menus] }))}
+                            className="px-2 py-1 rounded-md text-[11px] font-medium bg-gray-100 hover:bg-blue-50 hover:text-blue-700 text-gray-700 transition-colors"
+                          >
+                            {t(preset.label)}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 bg-gray-50 p-2.5 rounded-xl border border-gray-200 max-h-48 overflow-y-auto">
+                        {MENU_DEFINITIONS.map((menu) => {
+                          const checked = (empForm.menuAccess || []).includes(menu.key);
+                          return (
+                            <label
+                              key={menu.key}
+                              className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer text-xs transition-colors ${
+                                checked ? 'bg-blue-50 text-blue-900 font-semibold' : 'text-gray-700 hover:bg-white'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleMenuAccess(menu.key)}
+                                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                              />
+                              <span>{t(menu.label)}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        {t('When this employee logs in with their username and password, they will only see and access the checked menus.')}
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
 

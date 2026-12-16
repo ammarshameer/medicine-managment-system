@@ -2,12 +2,34 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { body, query, validationResult } = require('express-validator');
 const { query: dbQuery, pool } = require('../config/database');
-const { authenticateToken, requireTenant, requireBusinessOwner } = require('../middleware/auth');
+const { authenticateToken, requireTenant, requireMenuAccess } = require('../middleware/auth');
+const {
+  AVAILABLE_MENUS,
+  DEFAULT_STAFF_MENUS,
+  parseMenuAccess,
+  getEffectiveMenuAccess,
+  sanitizeMenuAccessInput,
+  normalizeUsername
+} = require('../utils/menuAccess');
 
 const router = express.Router();
 
-// Strictly BUSINESS_OWNER only - salary & HR data is confidential
-router.use(authenticateToken, requireTenant, requireBusinessOwner);
+// Accessible to BUSINESS_OWNER, platform admins, or STAFF explicitly granted 'hrms' menu access
+router.use(authenticateToken, requireTenant, requireMenuAccess('hrms'));
+
+/**
+ * GET /api/hrms/menus
+ * Return the list of configurable sidebar/module menus for employee access control
+ */
+router.get('/menus', (req, res) => {
+  res.json({
+    success: true,
+    data: {
+      menus: AVAILABLE_MENUS,
+      defaultStaffMenus: DEFAULT_STAFF_MENUS
+    }
+  });
+});
 
 /**
  * GET /api/hrms/employees
@@ -40,15 +62,15 @@ router.get('/employees', [
     }
 
     if (search) {
-      whereClause += ' AND (u.Name LIKE ? OR u.Email LIKE ? OR e.Designation LIKE ? OR e.Department LIKE ?)';
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+      whereClause += ' AND (u.Name LIKE ? OR u.Email LIKE ? OR u.Username LIKE ? OR e.Designation LIKE ? OR e.Department LIKE ?)';
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
     }
 
     const employees = await dbQuery(
       `SELECT 
         e.EmployeeId, e.BusinessId, e.UserId, e.Designation, e.Department,
         e.JoiningDate, e.Salary, e.EmploymentStatus, e.CreatedAt, e.UpdatedAt,
-        u.Name, u.Email, u.Phone, u.Role, u.IsActive as UserActive
+        u.Name, u.Email, u.Username, u.Phone, u.Role, u.MenuAccess, u.IsActive as UserActive
        FROM Employees e
        JOIN Users u ON e.UserId = u.UserId
        ${whereClause}
@@ -65,8 +87,11 @@ router.get('/employees', [
           userId: emp.UserId,
           name: emp.Name,
           email: emp.Email,
+          username: emp.Username || null,
           phone: emp.Phone,
           role: emp.Role,
+          menuAccess: getEffectiveMenuAccess(emp),
+          customMenuAccess: parseMenuAccess(emp.MenuAccess),
           designation: emp.Designation,
           department: emp.Department,
           joiningDate: emp.JoiningDate,
@@ -96,10 +121,10 @@ router.get('/unlinked-users', async (req, res) => {
     const businessId = req.user.businessId;
 
     const unlinkedUsers = await dbQuery(
-      `SELECT u.UserId, u.Name, u.Email, u.Phone, u.Role, u.IsActive
+      `SELECT u.UserId, u.Name, u.Email, u.Username, u.Phone, u.Role, u.MenuAccess, u.IsActive
        FROM Users u
        LEFT JOIN Employees e ON u.UserId = e.UserId AND e.BusinessId = u.BusinessId
-       WHERE u.BusinessId = ? AND e.EmployeeId IS NULL AND u.Role != 'SUPER_ADMIN'
+       WHERE u.BusinessId = ? AND e.EmployeeId IS NULL AND u.Role NOT IN ('SUPER_ADMIN', 'SUPPORT')
        ORDER BY u.Name ASC`,
       [businessId]
     );
@@ -111,8 +136,10 @@ router.get('/unlinked-users', async (req, res) => {
           id: u.UserId,
           name: u.Name,
           email: u.Email,
+          username: u.Username || null,
           phone: u.Phone,
           role: u.Role,
+          menuAccess: getEffectiveMenuAccess(u),
           isActive: Boolean(u.IsActive)
         }))
       }
@@ -140,10 +167,12 @@ router.post('/employees', [
   // Conditional validations for new_user vs link_existing
   body('userId').if(body('mode').equals('link_existing')).isInt().withMessage('Valid user ID required when linking existing user'),
   body('name').if(body('mode').not().equals('link_existing')).trim().notEmpty().withMessage('Name is required for new user'),
-  body('email').if(body('mode').not().equals('link_existing')).isEmail().withMessage('Valid email is required for new user'),
+  body('email').optional({ checkFalsy: true }).isEmail().withMessage('Valid email is required'),
+  body('username').optional({ checkFalsy: true }).trim().isLength({ min: 3, max: 60 }).matches(/^[a-zA-Z0-9._-]+$/).withMessage('Username must be 3-60 characters (letters, numbers, ., _, -)'),
   body('password').if(body('mode').not().equals('link_existing')).isLength({ min: 4 }).withMessage('Password must be at least 4 characters'),
   body('phone').optional().trim(),
-  body('role').optional().isIn(['STAFF', 'BUSINESS_OWNER', 'CUSTOMER'])
+  body('role').optional().isIn(['STAFF', 'BUSINESS_OWNER', 'CUSTOMER']),
+  body('menuAccess').optional({ nullable: true }).isArray().withMessage('menuAccess must be an array of menu keys')
 ], async (req, res) => {
   const connection = await pool.getConnection();
   try {
@@ -172,6 +201,26 @@ router.post('/employees', [
       salary,
       employmentStatus = 'Active'
     } = req.body;
+
+    const cleanUsername = normalizeUsername(req.body.username);
+    let cleanMenuAccess;
+    try {
+      cleanMenuAccess = sanitizeMenuAccessInput(req.body.menuAccess);
+    } catch (err) {
+      connection.release();
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    const menuAccessJson = role === 'BUSINESS_OWNER'
+      ? null
+      : (cleanMenuAccess !== undefined ? (cleanMenuAccess === null ? null : JSON.stringify(cleanMenuAccess)) : undefined);
+
+    if (mode !== 'link_existing' && !email && !cleanUsername) {
+      connection.release();
+      return res.status(400).json({
+        success: false,
+        message: 'Either username or email is required for a new employee'
+      });
+    }
 
     await connection.beginTransaction();
 
@@ -209,18 +258,57 @@ router.post('/employees', [
       }
 
       finalUserId = userId;
-      // If role update is requested, apply it
+      const linkUpdates = [];
+      const linkParams = [];
+
       if (req.body.role && req.body.role !== users[0].Role) {
+        linkUpdates.push('Role = ?');
+        linkParams.push(req.body.role);
+      }
+      if (cleanUsername !== undefined) {
+        if (cleanUsername) {
+          const [dupUser] = await connection.query(
+            'SELECT UserId FROM Users WHERE LOWER(Username) = ? AND UserId != ?',
+            [cleanUsername, finalUserId]
+          );
+          if (dupUser.length > 0) {
+            await connection.rollback();
+            connection.release();
+            return res.status(400).json({
+              success: false,
+              message: 'Username is already taken'
+            });
+          }
+        }
+        linkUpdates.push('Username = ?');
+        linkParams.push(cleanUsername);
+      }
+      if (req.body.password) {
+        const salt = await bcrypt.genSalt(10);
+        const passwordHash = await bcrypt.hash(req.body.password, salt);
+        linkUpdates.push('PasswordHash = ?');
+        linkParams.push(passwordHash);
+      }
+      if (menuAccessJson !== undefined) {
+        linkUpdates.push('MenuAccess = ?');
+        linkParams.push(menuAccessJson);
+      }
+      if (linkUpdates.length > 0) {
+        linkParams.push(finalUserId);
         await connection.query(
-          'UPDATE Users SET Role = ? WHERE UserId = ?',
-          [req.body.role, finalUserId]
+          `UPDATE Users SET ${linkUpdates.join(', ')} WHERE UserId = ?`,
+          linkParams
         );
       }
     } else {
       // 2. Create new user
+      const finalEmail = (email && email.trim())
+        ? email.trim().toLowerCase()
+        : `${cleanUsername}@b${businessId}.mms.local`;
+
       const [existingUser] = await connection.query(
-        'SELECT UserId FROM Users WHERE Email = ? AND (BusinessId = ? OR BusinessId IS NULL)',
-        [email, businessId]
+        'SELECT UserId FROM Users WHERE LOWER(Email) = ? AND (BusinessId = ? OR BusinessId IS NULL)',
+        [finalEmail, businessId]
       );
 
       if (existingUser.length > 0) {
@@ -232,13 +320,28 @@ router.post('/employees', [
         });
       }
 
+      if (cleanUsername) {
+        const [dupUsername] = await connection.query(
+          'SELECT UserId FROM Users WHERE LOWER(Username) = ?',
+          [cleanUsername]
+        );
+        if (dupUsername.length > 0) {
+          await connection.rollback();
+          connection.release();
+          return res.status(400).json({
+            success: false,
+            message: 'Username is already taken'
+          });
+        }
+      }
+
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash(password, salt);
 
       const [userResult] = await connection.query(
-        `INSERT INTO Users (BusinessId, Name, Email, Phone, PasswordHash, Role, IsActive)
-         VALUES (?, ?, ?, ?, ?, ?, TRUE)`,
-        [businessId, name, email, phone || null, passwordHash, role]
+        `INSERT INTO Users (BusinessId, Name, Email, Username, Phone, PasswordHash, Role, MenuAccess, IsActive)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
+        [businessId, name, finalEmail, cleanUsername || null, phone || null, passwordHash, role, menuAccessJson !== undefined ? menuAccessJson : null]
       );
 
       finalUserId = userResult.insertId;
@@ -260,6 +363,9 @@ router.post('/employees', [
       data: {
         employeeId: empResult.insertId,
         userId: finalUserId,
+        username: cleanUsername || null,
+        role,
+        menuAccess: getEffectiveMenuAccess({ Role: role, MenuAccess: cleanMenuAccess !== undefined ? cleanMenuAccess : null }),
         designation,
         department,
         salary: parseFloat(salary),
@@ -288,9 +394,11 @@ router.put('/employees/:id', [
   body('salary').optional().isFloat({ min: 0 }),
   body('employmentStatus').optional().isIn(['Active', 'Inactive', 'Terminated', 'On Leave']),
   body('name').optional().trim().notEmpty(),
+  body('username').optional({ checkFalsy: true }).trim().isLength({ min: 3, max: 60 }).matches(/^[a-zA-Z0-9._-]+$/).withMessage('Username must be 3-60 characters (letters, numbers, ., _, -)'),
   body('phone').optional().trim(),
   body('password').optional({ checkFalsy: true }).isLength({ min: 4 }).withMessage('Password must be at least 4 characters'),
-  body('role').optional().isIn(['STAFF', 'BUSINESS_OWNER', 'CUSTOMER'])
+  body('role').optional().isIn(['STAFF', 'BUSINESS_OWNER', 'CUSTOMER']),
+  body('menuAccess').optional({ nullable: true }).isArray().withMessage('menuAccess must be an array of menu keys')
 ], async (req, res) => {
   const connection = await pool.getConnection();
   try {
@@ -357,6 +465,38 @@ router.put('/employees/:id', [
     if (req.body.role !== undefined) {
       userUpdates.push('Role = ?');
       userParams.push(req.body.role);
+    }
+    if (req.body.username !== undefined) {
+      const cleanUsername = normalizeUsername(req.body.username);
+      if (cleanUsername) {
+        const [dupUsername] = await connection.query(
+          'SELECT UserId FROM Users WHERE LOWER(Username) = ? AND UserId != ?',
+          [cleanUsername, emp.UserId]
+        );
+        if (dupUsername.length > 0) {
+          await connection.rollback();
+          connection.release();
+          return res.status(400).json({
+            success: false,
+            message: 'Username is already taken'
+          });
+        }
+      }
+      userUpdates.push('Username = ?');
+      userParams.push(cleanUsername);
+    }
+    if (req.body.menuAccess !== undefined) {
+      let cleanMenuAccess;
+      try {
+        cleanMenuAccess = sanitizeMenuAccessInput(req.body.menuAccess);
+      } catch (err) {
+        await connection.rollback();
+        connection.release();
+        return res.status(400).json({ success: false, message: err.message });
+      }
+      const effectiveRole = req.body.role || null;
+      userUpdates.push('MenuAccess = ?');
+      userParams.push(effectiveRole === 'BUSINESS_OWNER' ? null : (cleanMenuAccess === null ? null : JSON.stringify(cleanMenuAccess)));
     }
     if (req.body.password) {
       const salt = await bcrypt.genSalt(10);
