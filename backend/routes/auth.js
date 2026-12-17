@@ -4,7 +4,7 @@ const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
 const { query } = require('../config/database');
 const { authenticateToken } = require('../middleware/auth');
-const { isValidPhone } = require('../utils/validators');
+const { isValidPhone, isValidEmiratesId } = require('../utils/validators');
 const { parseMenuAccess, getBusinessEnabledFeatures, getEffectiveMenuAccess } = require('../utils/menuAccess');
 const router = express.Router();
 
@@ -18,7 +18,10 @@ router.post('/register', [
   }),
   body('password').isLength({ min: 4 }).withMessage('Password must be at least 4 characters long'),
   body('businessCode').optional().isLength({ min: 3, max: 50 }).withMessage('Business code required'),
-  body('emiratesId').optional().trim(),
+  body('emiratesId').optional({ checkFalsy: true }).trim().custom((value) => {
+    if (!isValidEmiratesId(value)) throw new Error('Emirates ID must match format 784-YYYY-NNNNNNN-C');
+    return true;
+  }),
   body('nationalIdLast4').optional().trim().isLength({ min: 4, max: 4 }).withMessage('National ID Last 4 must be exactly 4 digits')
 ], async (req, res) => {
   try {

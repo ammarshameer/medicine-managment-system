@@ -1,8 +1,13 @@
 const express = require('express');
+const path = require('path');
+const fs = require('fs');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 require('dotenv').config();
+
+const { query } = require('./config/database');
+const { authenticateToken, isPlatformAdmin, resolveBusinessId } = require('./middleware/auth');
 
 const authRoutes = require('./routes/auth');
 const medicineRoutes = require('./routes/medicines');
@@ -40,7 +45,46 @@ app.use('/api/', limiter);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Static files for uploads
+// Protected prescription uploads (PHI - requires authentication & tenant/owner verification)
+app.get('/uploads/prescriptions/:filename', authenticateToken, async (req, res) => {
+  try {
+    const filename = path.basename(req.params.filename);
+    const expectedPath = `uploads/prescriptions/${filename}`;
+    const rows = await query(
+      'SELECT PrescriptionId, BusinessId, UserId, ImagePath FROM Prescriptions WHERE ImagePath = ? OR ImagePath LIKE ?',
+      [expectedPath, `%/${filename}`]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Prescription file not found' });
+    }
+
+    const rx = rows[0];
+    const scopedBusinessId = resolveBusinessId(req);
+    if (!isPlatformAdmin(req.user) && Number(rx.BusinessId) !== Number(scopedBusinessId)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    if (req.user.Role === 'CUSTOMER' && Number(rx.UserId) !== Number(req.user.UserId)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+
+    const absPath = path.resolve('uploads', 'prescriptions', filename);
+    if (!fs.existsSync(absPath)) {
+      return res.status(404).json({ success: false, message: 'Prescription file not found' });
+    }
+    return res.sendFile(absPath);
+  } catch (error) {
+    console.error('Prescription static guard error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// Block any other unauthenticated path under /uploads/prescriptions
+app.use('/uploads/prescriptions', (req, res) => {
+  return res.status(401).json({ success: false, message: 'Authentication required' });
+});
+
+// Static files for non-PHI uploads (medicine images, logos, profiles)
 app.use('/uploads', express.static('uploads'));
 
 // Routes

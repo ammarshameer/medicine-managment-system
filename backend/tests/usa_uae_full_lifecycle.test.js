@@ -136,5 +136,31 @@ describe('Full Lifecycle Verification: USA & UAE Ready Multi-Tenant Pharmacy Sys
       expect(maskEmiratesId(rawEmiratesId, false)).toBe('784-1990-1234567-1'); // Owner sees full ID
       expect(maskEmiratesId(rawEmiratesId, true)).toBe('784-****-*******-1');   // Staff sees masked ID
     });
+
+    test('USA Schedule I prohibited, Schedules II-V & UAE Semi-Controlled/POM gating, and Emirates ID validation', () => {
+      const {
+        isProhibitedMedicine,
+        isControlledMedicine,
+        requiresPrescriptionByCountry
+      } = require('../utils/controlledDrugs');
+      const { isValidEmiratesId } = require('../utils/validators');
+
+      expect(isProhibitedMedicine({ DEASchedule: 'I' }, 'USA')).toBe(true);
+      expect(isProhibitedMedicine({ DEASchedule: 'II' }, 'USA')).toBe(false);
+      expect(isControlledMedicine({ DEASchedule: 'II' }, 'USA')).toBe(true);
+      expect(isControlledMedicine({ DEASchedule: 'III' }, 'USA')).toBe(true);
+      expect(isControlledMedicine({ DEASchedule: 'V' }, 'USA')).toBe(true);
+      expect(isControlledMedicine({ DEASchedule: 'None' }, 'USA')).toBe(false);
+
+      expect(isControlledMedicine({ UAEClassification: 'Narcotic' }, 'UAE')).toBe(true);
+      expect(isControlledMedicine({ UAEClassification: 'Controlled' }, 'UAE')).toBe(true);
+      expect(isControlledMedicine({ UAEClassification: 'Semi-Controlled' }, 'UAE')).toBe(true);
+      expect(isControlledMedicine({ UAEClassification: 'POM' }, 'UAE')).toBe(false);
+      expect(requiresPrescriptionByCountry({ UAEClassification: 'POM', RequiresPrescription: false }, 'UAE')).toBe(true);
+
+      expect(isValidEmiratesId('784-1990-1234567-1')).toBe(true);
+      expect(isValidEmiratesId('123-4567-8901234-5')).toBe(false);
+      expect(isValidEmiratesId('invalid-id')).toBe(false);
+    });
   });
 });

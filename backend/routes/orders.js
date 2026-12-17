@@ -12,9 +12,12 @@ const {
 } = require('../middleware/auth');
 const { calculateOrderTax } = require('../utils/taxEngine');
 const {
+  isProhibitedMedicine,
   isControlledMedicine,
+  requiresPrescriptionByCountry,
   insertControlledLog,
   validateControlledPrescription,
+  incrementPrescriptionUse,
   reverseDispensedLogs
 } = require('../utils/controlledDrugs');
 const router = express.Router();
@@ -351,13 +354,32 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
         });
       }
 
+      // Block federally prohibited substances (e.g. USA DEA Schedule I)
+      if (isProhibitedMedicine(med, business.Country)) {
+        await connection.rollback();
+        connection.release();
+        return res.status(400).json({
+          success: false,
+          message: `Medicine "${med.Name}" is a DEA Schedule I prohibited substance and cannot be dispensed`
+        });
+      }
+
       // Controlled-substance audit track (country-aware shared definition)
       if (isControlledMedicine(med, business.Country)) {
         controlledItemsToLog.push({
           medicineId: med.MedicineId,
           medicineName: med.Name,
+          medicine: med,
           quantity: reqQty,
           notes: `POS Dispensation by ${req.user.Name} (${req.user.Role}) to ${customerName}`
+        });
+      } else if (requiresPrescriptionByCountry(med, business.Country) && !med.RequiresPrescription && !prescriptionId) {
+        // UAE POM requires an approved prescription even if RequiresPrescription flag wasn't manually toggled
+        await connection.rollback();
+        connection.release();
+        return res.status(400).json({
+          success: false,
+          message: `Prescription-only medicine "${med.Name}" requires an approved prescriptionId`
         });
       }
 
@@ -389,18 +411,22 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
         }
       }
 
-      const rxCheck = await validateControlledPrescription(transactionQuery(connection), {
-        prescriptionId,
-        businessId,
-        customerUserId: effectiveUserId,
-        medicineName: controlledItemsToLog[0].medicineName
-      });
-      if (!rxCheck.ok) {
-        await connection.rollback();
-        connection.release();
-        return res.status(rxCheck.status).json({ success: false, message: rxCheck.message });
+      for (const cItem of controlledItemsToLog) {
+        const rxCheck = await validateControlledPrescription(transactionQuery(connection), {
+          prescriptionId,
+          businessId,
+          customerUserId: effectiveUserId,
+          medicineName: cItem.medicineName,
+          medicine: cItem.medicine,
+          country: business.Country
+        });
+        if (!rxCheck.ok) {
+          await connection.rollback();
+          connection.release();
+          return res.status(rxCheck.status).json({ success: false, message: rxCheck.message });
+        }
+        cItem.prescriptionId = rxCheck.prescriptionId;
       }
-      controlledItemsToLog.forEach(item => { item.prescriptionId = rxCheck.prescriptionId; });
     }
 
     // 4. Calculate Tax using Centralized Tax Engine
@@ -478,6 +504,7 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
     }
 
     // 7. Log Controlled Substances Dispensation (POS is Delivered at creation)
+    const dispensedRxIds = new Set();
     for (const cItem of controlledItemsToLog) {
       await insertControlledLog(transactionQuery(connection), {
         businessId,
@@ -489,6 +516,12 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
         performedBy: staffUserId,
         notes: cItem.notes
       });
+      if (cItem.prescriptionId) {
+        dispensedRxIds.add(cItem.prescriptionId);
+      }
+    }
+    for (const rxId of dispensedRxIds) {
+      await incrementPrescriptionUse(transactionQuery(connection), rxId);
     }
 
     await connection.commit();
@@ -688,10 +721,21 @@ router.post('/', authenticateToken, requireTenant, requireRole(['CUSTOMER', 'BUS
           });
         }
 
-        // Country-aware controlled definition (USA Schedule II, UAE Controlled/Narcotic only)
-        const isControlled = isControlledMedicine(medicine, business.Country);
+        // Block federally prohibited substances (e.g. USA DEA Schedule I)
+        if (isProhibitedMedicine(medicine, business.Country)) {
+          await connection.rollback();
+          connection.release();
+          return res.status(400).json({
+            success: false,
+            message: `Medicine "${medicine.Name}" is a DEA Schedule I prohibited substance and cannot be dispensed`
+          });
+        }
 
-        if ((medicine.RequiresPrescription && isCustomer && !prescriptionId) || (isControlled && !prescriptionId)) {
+        // Country-aware controlled & Rx definition (USA Schedules II-V, UAE Controlled/Narcotic/Semi-Controlled/POM)
+        const isControlled = isControlledMedicine(medicine, business.Country);
+        const needsRx = requiresPrescriptionByCountry(medicine, business.Country);
+
+        if ((needsRx && isCustomer && !prescriptionId) || (isControlled && !prescriptionId)) {
           await connection.rollback();
           connection.release();
           return res.status(400).json({
@@ -704,6 +748,7 @@ router.post('/', authenticateToken, requireTenant, requireRole(['CUSTOMER', 'BUS
           controlledItemsToLog.push({
             medicineId: medicine.MedicineId,
             medicineName: medicine.Name,
+            medicine,
             quantity: qty,
             notes: `Online order dispensation requirement`
           });
@@ -747,16 +792,20 @@ router.post('/', authenticateToken, requireTenant, requireRole(['CUSTOMER', 'BUS
         if (!effectiveUserId && !isCustomer) {
           effectiveUserId = prescriptions[0].UserId || null;
         }
-        const rxCheck = await validateControlledPrescription(transactionQuery(connection), {
-          prescriptionId,
-          businessId,
-          customerUserId: effectiveUserId,
-          medicineName: controlledItemsToLog[0].medicineName
-        });
-        if (!rxCheck.ok) {
-          await connection.rollback();
-          connection.release();
-          return res.status(rxCheck.status).json({ success: false, message: rxCheck.message });
+        for (const cItem of controlledItemsToLog) {
+          const rxCheck = await validateControlledPrescription(transactionQuery(connection), {
+            prescriptionId,
+            businessId,
+            customerUserId: effectiveUserId,
+            medicineName: cItem.medicineName,
+            medicine: cItem.medicine,
+            country: business.Country
+          });
+          if (!rxCheck.ok) {
+            await connection.rollback();
+            connection.release();
+            return res.status(rxCheck.status).json({ success: false, message: rxCheck.message });
+          }
         }
       }
     }
@@ -1215,6 +1264,7 @@ router.patch('/:id/status', authenticateToken, requireTenant, requireBusinessAcc
       );
 
       if (Number(existingLogs[0].count) === 0) {
+        let anyDispensed = false;
         for (const item of items) {
           if (isControlledMedicine(item, orders[0].Country)) {
             await insertControlledLog(transactionQuery(connection), {
@@ -1227,7 +1277,11 @@ router.patch('/:id/status', authenticateToken, requireTenant, requireBusinessAcc
               performedBy: req.user.UserId,
               notes: `Online order #${orderId} delivered`
             });
+            anyDispensed = true;
           }
+        }
+        if (anyDispensed && orders[0].PrescriptionId) {
+          await incrementPrescriptionUse(transactionQuery(connection), orders[0].PrescriptionId);
         }
       }
     }

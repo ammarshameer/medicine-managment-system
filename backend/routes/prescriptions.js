@@ -1,7 +1,9 @@
 const express = require('express');
+const path = require('path');
+const fs = require('fs');
 const { body, query, validationResult } = require('express-validator');
 const { query: dbQuery } = require('../config/database');
-const { authenticateToken, requireTenant, requireBusinessAccess, requireCustomer, resolveBusinessId } = require('../middleware/auth');
+const { authenticateToken, requireTenant, requireBusinessAccess, requireCustomer, isPlatformAdmin, resolveBusinessId } = require('../middleware/auth');
 const { uploadSingle } = require('../middleware/upload');
 const router = express.Router();
 
@@ -98,7 +100,11 @@ router.get('/my-prescriptions', authenticateToken, requireTenant, [
 
 // Upload new prescription (with tenant filtering)
 router.post('/', authenticateToken, requireTenant, requireCustomer, uploadSingle('prescription'), [
-  body('notes').optional().trim().isLength({ max: 500 }).withMessage('Notes too long')
+  body('notes').optional().trim().isLength({ max: 500 }).withMessage('Notes too long'),
+  body('prescriberName').optional().trim().isLength({ max: 120 }).withMessage('Prescriber name too long'),
+  body('prescriberLicense').optional().trim().isLength({ max: 80 }).withMessage('Prescriber license too long'),
+  body('expiresAt').optional({ checkFalsy: true }).isISO8601().withMessage('Valid expiry date required'),
+  body('maxRefills').optional().isInt({ min: 0, max: 12 }).withMessage('maxRefills must be between 0 and 12')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -119,7 +125,7 @@ router.post('/', authenticateToken, requireTenant, requireCustomer, uploadSingle
 
     const userId = req.user.UserId;
     const businessId = resolveBusinessId(req);
-    const { notes } = req.body;
+    const { notes, prescriberName, prescriberLicense, expiresAt, maxRefills } = req.body;
     const imagePath = req.file.path.replace(/\\/g, '/');
 
     if (!businessId) {
@@ -129,15 +135,18 @@ router.post('/', authenticateToken, requireTenant, requireCustomer, uploadSingle
       });
     }
 
-    // Insert prescription with businessId
+    const parsedExpiresAt = expiresAt ? new Date(expiresAt) : null;
+    const parsedMaxRefills = maxRefills !== undefined && maxRefills !== '' ? parseInt(maxRefills, 10) : 0;
+
+    // Insert prescription with businessId & USA/UAE lifecycle metadata
     const result = await dbQuery(`
-      INSERT INTO Prescriptions (BusinessId, UserId, ImagePath, Notes)
-      VALUES (?, ?, ?, ?)
-    `, [businessId, userId, imagePath, notes || null]);
+      INSERT INTO Prescriptions (BusinessId, UserId, ImagePath, Notes, PrescriberName, PrescriberLicense, ExpiresAt, MaxRefills)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `, [businessId, userId, imagePath, notes || null, prescriberName || null, prescriberLicense || null, parsedExpiresAt, parsedMaxRefills]);
 
     // Get the created prescription
     const prescriptions = await dbQuery(`
-      SELECT PrescriptionId, BusinessId, ImagePath, Status, Notes, CreatedAt
+      SELECT PrescriptionId, BusinessId, ImagePath, Status, Notes, PrescriberName, PrescriberLicense, ExpiresAt, MaxRefills, RefillsUsed, CreatedAt
       FROM Prescriptions 
       WHERE PrescriptionId = ?
     `, [result.insertId]);
@@ -153,6 +162,11 @@ router.post('/', authenticateToken, requireTenant, requireCustomer, uploadSingle
         imagePath: prescription.ImagePath,
         status: prescription.Status,
         notes: prescription.Notes,
+        prescriberName: prescription.PrescriberName,
+        prescriberLicense: prescription.PrescriberLicense,
+        expiresAt: prescription.ExpiresAt,
+        maxRefills: prescription.MaxRefills,
+        refillsUsed: prescription.RefillsUsed,
         createdAt: prescription.CreatedAt
       }
     });
@@ -348,7 +362,11 @@ router.get('/admin/all', authenticateToken, requireTenant, requireBusinessAccess
 // Approve/Reject prescription (business owner/staff only with tenant filtering)
 router.patch('/:id/status', authenticateToken, requireTenant, requireBusinessAccess, [
   body('status').isIn(['Approved', 'Rejected']).withMessage('Invalid status'),
-  body('notes').optional().trim().isLength({ max: 500 }).withMessage('Notes too long')
+  body('notes').optional().trim().isLength({ max: 500 }).withMessage('Notes too long'),
+  body('prescriberName').optional().trim().isLength({ max: 120 }),
+  body('prescriberLicense').optional().trim().isLength({ max: 80 }),
+  body('expiresAt').optional({ checkFalsy: true }).isISO8601().withMessage('Valid expiry date required'),
+  body('maxRefills').optional().isInt({ min: 0, max: 12 }).withMessage('maxRefills must be between 0 and 12')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -361,7 +379,7 @@ router.patch('/:id/status', authenticateToken, requireTenant, requireBusinessAcc
     }
 
     const prescriptionId = req.params.id;
-    const { status, notes } = req.body;
+    const { status, notes, prescriberName, prescriberLicense, expiresAt, maxRefills } = req.body;
     const approvedBy = req.user.UserId;
     const businessId = resolveBusinessId(req);
 
@@ -398,6 +416,22 @@ router.patch('/:id/status', authenticateToken, requireTenant, requireBusinessAcc
       updateFields.push('Notes = ?');
       updateParams.push(notes);
     }
+    if (prescriberName !== undefined) {
+      updateFields.push('PrescriberName = ?');
+      updateParams.push(prescriberName || null);
+    }
+    if (prescriberLicense !== undefined) {
+      updateFields.push('PrescriberLicense = ?');
+      updateParams.push(prescriberLicense || null);
+    }
+    if (expiresAt !== undefined) {
+      updateFields.push('ExpiresAt = ?');
+      updateParams.push(expiresAt ? new Date(expiresAt) : null);
+    }
+    if (maxRefills !== undefined) {
+      updateFields.push('MaxRefills = ?');
+      updateParams.push(parseInt(maxRefills, 10) || 0);
+    }
 
     updateParams.push(prescriptionId);
 
@@ -418,6 +452,44 @@ router.patch('/:id/status', authenticateToken, requireTenant, requireBusinessAcc
       success: false,
       message: 'Internal server error'
     });
+  }
+});
+
+// Secure authenticated prescription file download (HIPAA / UAE health data privacy)
+router.get('/:id/file', authenticateToken, requireTenant, async (req, res) => {
+  try {
+    const prescriptionId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(prescriptionId) || prescriptionId <= 0) {
+      return res.status(404).json({ success: false, message: 'Prescription not found' });
+    }
+
+    const rows = await dbQuery(
+      'SELECT PrescriptionId, BusinessId, UserId, ImagePath FROM Prescriptions WHERE PrescriptionId = ?',
+      [prescriptionId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Prescription not found' });
+    }
+
+    const rx = rows[0];
+    const scopedBusinessId = resolveBusinessId(req);
+    if (!isPlatformAdmin(req.user) && Number(rx.BusinessId) !== Number(scopedBusinessId)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    if (req.user.Role === 'CUSTOMER' && Number(rx.UserId) !== Number(req.user.UserId)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+
+    const absPath = path.resolve(rx.ImagePath);
+    const uploadsRoot = path.resolve('uploads', 'prescriptions');
+    if (!absPath.startsWith(uploadsRoot) || !fs.existsSync(absPath)) {
+      return res.status(404).json({ success: false, message: 'Prescription file not found' });
+    }
+
+    return res.sendFile(absPath);
+  } catch (error) {
+    console.error('Get prescription file error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 

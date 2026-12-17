@@ -1,0 +1,25 @@
+-- Adds USA/UAE prescription lifecycle compliance fields to Prescriptions:
+-- PrescriberName, PrescriberLicense (DEA# / MOHAP-DHA#), ExpiresAt, MaxRefills, RefillsUsed.
+-- Safe to re-run (idempotent on MySQL 8).
+USE mms_db;
+
+SET @c1 = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Prescriptions' AND COLUMN_NAME = 'PrescriberName');
+SET @s1 = IF(@c1 = 0, 'ALTER TABLE Prescriptions ADD COLUMN PrescriberName VARCHAR(120) NULL AFTER Notes', 'SELECT 1');
+PREPARE stmt FROM @s1; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @c2 = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Prescriptions' AND COLUMN_NAME = 'PrescriberLicense');
+SET @s2 = IF(@c2 = 0, 'ALTER TABLE Prescriptions ADD COLUMN PrescriberLicense VARCHAR(80) NULL AFTER PrescriberName', 'SELECT 1');
+PREPARE stmt FROM @s2; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @c3 = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Prescriptions' AND COLUMN_NAME = 'ExpiresAt');
+SET @s3 = IF(@c3 = 0, 'ALTER TABLE Prescriptions ADD COLUMN ExpiresAt DATETIME NULL AFTER PrescriberLicense', 'SELECT 1');
+PREPARE stmt FROM @s3; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @c4 = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Prescriptions' AND COLUMN_NAME = 'MaxRefills');
+SET @s4 = IF(@c4 = 0, 'ALTER TABLE Prescriptions ADD COLUMN MaxRefills INT NOT NULL DEFAULT 0 AFTER ExpiresAt', 'SELECT 1');
+PREPARE stmt FROM @s4; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @c5 = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Prescriptions' AND COLUMN_NAME = 'RefillsUsed');
+SET @s5 = IF(@c5 = 0, 'ALTER TABLE Prescriptions ADD COLUMN RefillsUsed INT NOT NULL DEFAULT 0 AFTER MaxRefills', 'SELECT 1');
+PREPARE stmt FROM @s5; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+

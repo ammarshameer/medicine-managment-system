@@ -4,6 +4,9 @@ const { isMobilePhone } = require('validator');
 // +92300000002 (Pakistan), +14155552671 (USA) and +971501234567 (UAE).
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;
 
+// UAE Emirates ID: 784-YYYY-NNNNNNN-C (15 digits with hyphens)
+const EMIRATES_ID_REGEX = /^784-\d{4}-\d{7}-\d$/;
+
 /**
  * E.164-aware phone validator.
  * Valid international numbers are accepted regardless of which locale
@@ -18,4 +21,9 @@ function isValidPhone(value) {
   return isMobilePhone(phone, 'any', { strictMode: false });
 }
 
-module.exports = { E164_REGEX, isValidPhone };
+function isValidEmiratesId(value) {
+  if (typeof value !== 'string') return false;
+  return EMIRATES_ID_REGEX.test(value.trim());
+}
+
+module.exports = { E164_REGEX, EMIRATES_ID_REGEX, isValidPhone, isValidEmiratesId };
