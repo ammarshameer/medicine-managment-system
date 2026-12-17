@@ -288,7 +288,7 @@ export const Layout = ({ children }) => {
             )}
           </div>
 
-          <div className="flex items-center gap-3 gap-4">
+          <div className="flex items-center gap-4">
             {/* Language Switcher */}
             <div className="flex items-center bg-gray-100 p-0.5 rounded-lg text-xs font-bold">
               <button
@@ -308,7 +308,7 @@ export const Layout = ({ children }) => {
             </div>
 
             {/* Quick POS link button */}
-            {user?.role !== 'SUPER_ADMIN' && (
+            {user?.role !== 'SUPER_ADMIN' && userAllowedMenus.includes('pos') && (
               <Link
                 to="/pos"
                 className="hidden sm:inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-semibold rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
