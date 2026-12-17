@@ -3,6 +3,7 @@ const { body, query, validationResult } = require('express-validator');
 const { query: dbQuery } = require('../config/database');
 const { authenticateToken, requireTenant, requireBusinessOwnerAccess, resolveBusinessId } = require('../middleware/auth');
 const { uploadSingle } = require('../middleware/upload');
+const { findMedicineAlternatives } = require('../utils/saltAiFinder');
 const router = express.Router();
 
 // Get all medicines (authenticated, tenant scoped; SUPER_ADMIN may opt into one business)
@@ -53,8 +54,8 @@ router.get('/', [
     }
 
     if (search) {
-      whereClause += ' AND (m.Name LIKE ? OR m.Description LIKE ?)';
-      params.push(`%${search}%`, `%${search}%`);
+      whereClause += ' AND (m.Name LIKE ? OR m.ActiveIngredients LIKE ? OR m.Description LIKE ? OR m.Manufacturer LIKE ?)';
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
     }
 
     // Get total count
@@ -72,6 +73,7 @@ router.get('/', [
         m.MedicineId,
         m.BusinessId,
         m.Name,
+        m.ActiveIngredients,
         m.Description,
         m.Price,
         m.TradePrice,
@@ -105,6 +107,7 @@ router.get('/', [
           id: medicine.MedicineId,
           businessId: medicine.BusinessId,
           name: medicine.Name,
+          activeIngredients: medicine.ActiveIngredients || null,
           description: medicine.Description,
           price: parseFloat(medicine.Price),
           tradePrice: medicine.TradePrice != null ? parseFloat(medicine.TradePrice) : null,
@@ -144,6 +147,24 @@ router.get('/', [
   }
 });
 
+// Salt & AI Alternative Finder: resolves a missing/out-of-stock brand to its
+// active salt(s) via DrugSaltReference + Gemini AI fallback, then returns in-stock
+// store alternatives containing the same salt(s).
+router.get('/alternatives', authenticateToken, requireTenant, async (req, res) => {
+  try {
+    const businessId = resolveBusinessId(req);
+    const q = String(req.query.q || '').trim();
+    if (!businessId) {
+      return res.status(400).json({ success: false, message: 'Business context is required' });
+    }
+    const result = await findMedicineAlternatives(dbQuery, { businessId, queryText: q });
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    console.error('Salt/AI alternatives error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to search salt alternatives' });
+  }
+});
+
 // Get single medicine by ID (authenticated, tenant scoped)
 router.get('/:id', authenticateToken, requireTenant, [
   query('businessId').optional().isInt({ min: 1 }).withMessage('Business ID must be an integer')
@@ -175,6 +196,7 @@ router.get('/:id', authenticateToken, requireTenant, [
         m.MedicineId,
         m.BusinessId,
         m.Name,
+        m.ActiveIngredients,
         m.Description,
         m.Price,
         m.Stock,
@@ -319,6 +341,7 @@ router.post('/', authenticateToken, requireTenant, requireBusinessOwnerAccess, [
         m.MedicineId,
         m.BusinessId,
         m.Name,
+        m.ActiveIngredients,
         m.Description,
         m.Price,
         m.Stock,
@@ -412,12 +435,13 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
 
     // Build dynamic update query
     const allowedFields = [
-      'name', 'categoryId', 'description', 'price', 'tradePrice', 'stock', 'purchaseUnit', 'baseUnit', 'unitsPerPack',
+      'name', 'activeIngredients', 'categoryId', 'description', 'price', 'tradePrice', 'stock', 'purchaseUnit', 'baseUnit', 'unitsPerPack',
       'expiryDate', 'manufacturer', 'requiresPrescription', 'isActive', 'deaSchedule',
       'uaeClassification', 'isTaxable', 'priceIncludesTax'
     ];
     const fieldMapping = {
       name: 'Name',
+      activeIngredients: 'ActiveIngredients',
       categoryId: 'CategoryId',
       description: 'Description',
       price: 'Price',
@@ -479,6 +503,7 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
         m.MedicineId,
         m.BusinessId,
         m.Name,
+        m.ActiveIngredients,
         m.Description,
         m.Price,
         m.Stock,

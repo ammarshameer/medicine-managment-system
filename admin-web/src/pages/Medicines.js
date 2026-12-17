@@ -20,6 +20,7 @@ import { useTranslation } from '../i18n';
 
 const emptyForm = {
   name: '',
+  activeIngredients: '',
   categoryId: '',
   description: '',
   price: '',
@@ -85,6 +86,7 @@ const { format } = useCurrency();
     (payload) => {
       const body = {
         name: payload.name.trim(),
+        ...(payload.activeIngredients && { activeIngredients: payload.activeIngredients.trim() }),
         price: parseFloat(payload.price),
         stock: parseInt(payload.stock, 10),
         purchaseUnit: payload.purchaseUnit || 'Box',
@@ -132,6 +134,7 @@ const { format } = useCurrency();
     setEditingMedicine(medicine);
     setFormData({
       name: medicine.name || '',
+      activeIngredients: medicine.activeIngredients || '',
       categoryId: medicine.category?.id ? String(medicine.category.id) : '',
       description: medicine.description || '',
       price: medicine.price != null ? String(medicine.price) : '',
@@ -674,6 +677,19 @@ const pageNum = Math.max(1, page - 2) + i;
                     {t('Requires Prescription')}
                   </label>
                 </div>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  {t('Active Ingredients / Salt')} <span className="text-xs text-gray-400 font-normal">{t('(Used for Salt & AI Alternative Search)')}</span>
+                </label>
+                <input
+                  type="text"
+                  name="activeIngredients"
+                  value={formData.activeIngredients}
+                  onChange={handleFormChange}
+                  placeholder={t('e.g. Amoxicillin 500 mg + Clavulanic Acid 125 mg')}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
               </div>
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium text-gray-700 mb-1">{t('Description')}</label>

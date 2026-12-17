@@ -20,7 +20,8 @@ import {
   Building2,
   WifiOff,
   CloudOff,
-  UploadCloud
+  UploadCloud,
+  Sparkles
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCurrency, formatCurrency } from '../utils/formatCurrency';
@@ -82,6 +83,33 @@ export const POS = () => {
   const [pendingOrders, setPendingOrders] = useState([]);
   const [queueModalOpen, setQueueModalOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+
+  // Salt & AI Alternative Finder state
+  const [saltResult, setSaltResult] = useState(null);
+  const [saltLoading, setSaltLoading] = useState(false);
+
+  const handleSaltSearch = async (queryOverride) => {
+    const q = (queryOverride !== undefined ? queryOverride : searchTerm).trim();
+    if (q.length < 2) {
+      toast.error('Enter at least 2 characters to search salts / alternatives');
+      return;
+    }
+    if (!isOnline) {
+      toast.error('Salt / AI lookup requires an online connection');
+      return;
+    }
+    setSaltLoading(true);
+    try {
+      const res = await axios.get(`/api/medicines/alternatives?q=${encodeURIComponent(q)}`);
+      if (res.data.success) {
+        setSaltResult(res.data.data);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to find salt alternatives');
+    } finally {
+      setSaltLoading(false);
+    }
+  };
 
   // Search and filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -601,24 +629,120 @@ export const POS = () => {
         <div className="lg:col-span-7 flex flex-col bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
           {/* Search and Category filters */}
           <div className="p-3 border-b border-gray-100 bg-gray-50 space-y-2">
-            <div className="relative">
-              <Search className="w-4 h-4 text-gray-400 absolute start-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder={t('Search medicine name, manufacturer...')}
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full ps-9 pe-4 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              />
-              {searchTerm && (
-                <button
-                  onClick={() => setSearchTerm('')}
-                  className="absolute end-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-gray-400 absolute start-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder={t('Search medicine name, salt, or brand not in store...')}
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    if (!e.target.value.trim()) setSaltResult(null);
+                  }}
+                  className="w-full ps-9 pe-8 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                />
+                {searchTerm && (
+                  <button
+                    onClick={() => { setSearchTerm(''); setSaltResult(null); }}
+                    className="absolute end-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={!isOnline || saltLoading || searchTerm.trim().length < 2}
+                onClick={() => handleSaltSearch()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white whitespace-nowrap shadow-sm"
+                title={t('Identify active salt(s) and find in-stock alternatives')}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {saltLoading ? t('Searching...') : t('Find Salt / AI')}
+              </button>
             </div>
+
+            {/* Salt & AI Alternative Finder Result Panel */}
+            {saltResult && (
+              <div className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3 space-y-2 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-indigo-950 flex items-center gap-1">
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                        {saltResult.resolvedBrand || saltResult.query}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
+                        {saltResult.source === 'ai_gemini'
+                          ? t('Gemini AI')
+                          : saltResult.source === 'local_reference' || saltResult.source === 'store_catalog'
+                            ? t('Local Drug DB')
+                            : saltResult.source === 'builtin_reference'
+                              ? t('Reference DB')
+                              : t('Salt Match')}
+                      </span>
+                    </div>
+                    {saltResult.salts?.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1 mt-1">
+                        <span className="text-[11px] font-semibold text-gray-600">{t('Active Salt(s):')}</span>
+                        {saltResult.salts.map((salt, idx) => (
+                          <span key={idx} className="px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-900 font-bold text-[11px]">
+                            {salt}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-gray-600 mt-1">
+                        {t('No salt match found for this name.')} {!saltResult.aiConfigured && t('(Set GEMINI_API_KEY on server for AI fallback.)')}
+                      </p>
+                    )}
+                  </div>
+                  <button type="button" onClick={() => setSaltResult(null)} className="text-gray-400 hover:text-gray-600">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {saltResult.salts?.length > 0 && (
+                  <>
+                    <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
+                      {t(saltResult.safetyNotice)}
+                    </p>
+                    {saltResult.alternatives?.length > 0 ? (
+                      <div className="space-y-1 max-h-40 overflow-y-auto">
+                        <p className="text-[11px] font-bold text-gray-700">
+                          {t('In-Store Alternatives with Same Salt')} ({saltResult.alternatives.length}):
+                        </p>
+                        {saltResult.alternatives.map((alt) => (
+                          <div key={alt.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-indigo-100">
+                            <div className="min-w-0">
+                              <div className="font-bold text-gray-900 truncate">{alt.name}</div>
+                              <div className="text-[10px] text-gray-500 truncate">
+                                {alt.activeIngredients || alt.matchedSalts?.join(' + ')} • {t('Stock:')} <strong className="text-emerald-700">{alt.stock}</strong>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-bold text-blue-700">{format(alt.price)}</span>
+                              <button
+                                type="button"
+                                onClick={() => addToCart(alt)}
+                                className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold"
+                              >
+                                + {t('Add')}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-gray-600">
+                        {t('No in-stock alternatives containing these salts were found in your store.')}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Category pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
@@ -656,7 +780,18 @@ export const POS = () => {
               <div className="text-center py-12 text-gray-500">
                 <FileText className="w-10 h-10 mx-auto text-gray-300 mb-2" />
                 <p className="text-sm font-medium">{t('No medicines match your search')}</p>
-                <p className="text-xs text-gray-400 mt-1">{t('Try a different name or category')}</p>
+                <p className="text-xs text-gray-400 mt-1">{t('Try a different name or find alternatives by active salt')}</p>
+                {searchTerm.trim().length >= 2 && isOnline && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaltSearch(searchTerm)}
+                    disabled={saltLoading}
+                    className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {t('Find Salt & In-Store Alternatives for')} "{searchTerm.trim()}"
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 gap-3">
