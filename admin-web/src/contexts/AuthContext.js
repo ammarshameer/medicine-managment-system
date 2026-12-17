@@ -7,6 +7,7 @@ const AuthContext = createContext();
 const PLATFORM_ROLES = ['SUPER_ADMIN', 'SUPPORT'];
 const REMEMBER_TOKEN_KEY = 'mmsPlatformRememberToken';
 const REMEMBER_EMAIL_KEY = 'mmsPlatformRememberEmail';
+const CACHED_USER_KEY = 'mmsCachedUser';
 // Short-lived sessionStorage copy of the super admin token, used only to step
 // back out of a support session opened from the business switcher.
 const PLATFORM_RETURN_KEY = 'mmsPlatformReturnToken';
@@ -49,6 +50,9 @@ export const AuthProvider = ({ children }) => {
     const response = await axios.get('/api/auth/verify');
     const verified = response.data.data.user;
     setUser(verified);
+    try {
+      localStorage.setItem(CACHED_USER_KEY, JSON.stringify(verified));
+    } catch {}
     if (PLATFORM_ROLES.includes(verified.role)) {
       refreshBusinesses();
     } else {
@@ -71,8 +75,19 @@ export const AuthProvider = ({ children }) => {
         applyBusinessHeader(storedId);
       }
       loadCurrentUser()
-        .catch(() => {
+        .catch((err) => {
+          // If offline / network unreachable, restore cached user so Offline POS keeps working.
+          if (!err?.response) {
+            try {
+              const cached = JSON.parse(localStorage.getItem(CACHED_USER_KEY) || 'null');
+              if (cached) {
+                setUser(cached);
+                return;
+              }
+            } catch {}
+          }
           localStorage.removeItem('token');
+          localStorage.removeItem(CACHED_USER_KEY);
           delete axios.defaults.headers.common['Authorization'];
         })
         .finally(() => setLoading(false));
@@ -234,6 +249,7 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('activeBusinessId');
+    localStorage.removeItem(CACHED_USER_KEY);
     sessionStorage.removeItem(PLATFORM_RETURN_KEY);
     delete axios.defaults.headers.common['Authorization'];
     applyBusinessHeader(null);

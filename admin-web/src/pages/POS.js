@@ -17,11 +17,28 @@ import {
   X,
   FileText,
   ShieldCheck,
-  Building2
+  Building2,
+  WifiOff,
+  CloudOff,
+  UploadCloud
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCurrency, formatCurrency } from '../utils/formatCurrency';
 import { useTranslation } from '../i18n';
+import { calculateLocalOrderTax } from '../utils/localTaxEngine';
+import {
+  savePosCatalog,
+  loadPosCatalog,
+  queueOfflineOrder,
+  listOfflineOrders,
+  removeOfflineOrder,
+  applyPendingOutboxStock,
+  syncOfflineOutbox,
+  isOfflineBlockedMedicine,
+  isNetworkOfflineError,
+  generateClientRef,
+  OFFLINE_QUEUE_EVENT
+} from '../utils/offlinePos';
 
 /**
  * Payment methods are region-aware: Pakistan-only wallets are never offered
@@ -53,10 +70,18 @@ const getPaymentMethods = (country) => {
 
 export const POS = () => {
   const { t } = useTranslation();
-  const { user } = useAuth();
+  const { user, activeBusinessId } = useAuth();
   const { currency, format } = useCurrency();
   const queryClient = useQueryClient();
   const receiptRef = useRef();
+  const effectiveBusinessId = activeBusinessId || user?.businessId || user?.business?.id || null;
+
+  // Offline & Sync state
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [cachedCatalog, setCachedCatalog] = useState({ medicines: [], categories: [], customers: [], cachedAt: null });
+  const [pendingOrders, setPendingOrders] = useState([]);
+  const [queueModalOpen, setQueueModalOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   // Search and filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -116,29 +141,132 @@ export const POS = () => {
   const [completedOrder, setCompletedOrder] = useState(null);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
 
-  // Fetch medicines catalog
+  // Fetch medicines catalog (auto-caches into IndexedDB for Offline POS)
   const { data: medicinesData, isLoading: medicinesLoading, refetch: refetchMedicines } = useQuery(
-    'pos-medicines',
-    () => axios.get('/api/medicines?limit=100').then(res => res.data.data.medicines || [])
+    ['pos-medicines', effectiveBusinessId],
+    () => axios.get('/api/medicines?limit=100').then(res => res.data.data.medicines || []),
+    {
+      enabled: isOnline,
+      retry: false,
+      onSuccess: (meds) => savePosCatalog(effectiveBusinessId, { medicines: meds })
+    }
   );
 
   // Fetch categories
   const { data: categoriesData } = useQuery(
-    'pos-categories',
-    () => axios.get('/api/categories').then(res => res.data.data.categories || [])
+    ['pos-categories', effectiveBusinessId],
+    () => axios.get('/api/categories').then(res => res.data.data.categories || []),
+    {
+      enabled: isOnline,
+      retry: false,
+      onSuccess: (cats) => savePosCatalog(effectiveBusinessId, { categories: cats })
+    }
   );
 
   // Fetch registered users/customers
   const { data: usersData } = useQuery(
-    'pos-users',
+    ['pos-users', effectiveBusinessId],
     () => axios.get('/api/users?role=CUSTOMER').then(res => res.data.data.users || []),
-    { enabled: customerType === 'registered' }
+    {
+      enabled: isOnline && customerType === 'registered',
+      retry: false,
+      onSuccess: (custs) => savePosCatalog(effectiveBusinessId, { customers: custs })
+    }
   );
 
-  // Live tax preview effect whenever cart items change
+  const refreshPendingQueue = async () => {
+    const list = await listOfflineOrders(effectiveBusinessId);
+    setPendingOrders(list);
+  };
+
+  const handleSyncNow = async (silent = false) => {
+    if (!navigator.onLine) {
+      if (!silent) toast.error('Still offline — connect to the internet to sync');
+      return;
+    }
+    setSyncing(true);
+    try {
+      const result = await syncOfflineOutbox(effectiveBusinessId, axios);
+      await refreshPendingQueue();
+      if (result.synced > 0) {
+        toast.success(`Synced ${result.synced} offline order${result.synced > 1 ? 's' : ''}`);
+        queryClient.invalidateQueries('pos-medicines');
+        queryClient.invalidateQueries('recent-orders');
+        queryClient.invalidateQueries('business-analytics');
+      } else if (!silent && result.failed === 0) {
+        toast.success('All offline orders are already synced');
+      }
+      if (result.failed > 0) {
+        toast.error(`${result.failed} offline order(s) need attention — open Pending Sync`);
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // Load IndexedDB cache & pending queue on mount and watch online/offline transitions
+  useEffect(() => {
+    let mounted = true;
+    loadPosCatalog(effectiveBusinessId).then((cached) => {
+      if (mounted && cached) setCachedCatalog(cached);
+    });
+    refreshPendingQueue();
+
+    const onOnline = () => {
+      setIsOnline(true);
+      toast.success('Back online — syncing pending offline sales...');
+      handleSyncNow(true);
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      toast('Offline mode active — OTC POS sales will queue locally', { icon: '📡' });
+    };
+    const onQueueChange = () => refreshPendingQueue();
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener(OFFLINE_QUEUE_EVENT, onQueueChange);
+    return () => {
+      mounted = false;
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener(OFFLINE_QUEUE_EVENT, onQueueChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveBusinessId]);
+
+  const effectiveMedicines = useMemo(() => {
+    const raw = medicinesData || cachedCatalog.medicines || [];
+    return applyPendingOutboxStock(raw, pendingOrders);
+  }, [medicinesData, cachedCatalog.medicines, pendingOrders]);
+  const effectiveCategories = categoriesData || cachedCatalog.categories || [];
+  const effectiveUsers = usersData || cachedCatalog.customers || [];
+
+  // Live tax preview effect whenever cart items or discounts change (falls back to localTaxEngine offline)
   useEffect(() => {
     if (cart.length === 0) {
       setTaxPreview(null);
+      return;
+    }
+
+    const computeLocally = () => {
+      try {
+        const localRes = calculateLocalOrderTax(
+          cart,
+          user?.business || { taxEnabled: true, taxRate: 0, currency },
+          {
+            discountPercent: hasPercentDiscount ? parseFloat(discountPercent) : 0,
+            discountValue: hasValueDiscount ? parseFloat(discountValue) : 0
+          }
+        );
+        setTaxPreview(localRes);
+      } catch (e) {
+        console.error('Local tax preview error:', e);
+      }
+    };
+
+    if (!isOnline) {
+      computeLocally();
       return;
     }
 
@@ -154,25 +282,29 @@ export const POS = () => {
           setTaxPreview(res.data.data);
         }
       } catch (err) {
-        console.error('Tax preview error:', err);
+        if (isNetworkOfflineError(err)) {
+          setIsOnline(false);
+          computeLocally();
+        } else {
+          console.error('Tax preview error:', err);
+        }
       } finally {
         setPreviewLoading(false);
       }
     }, 150);
 
     return () => clearTimeout(timer);
-  }, [cart, discountPercent, discountValue, hasPercentDiscount, hasValueDiscount]);
+  }, [cart, discountPercent, discountValue, hasPercentDiscount, hasValueDiscount, isOnline, user, currency]);
 
   // Filtered medicines
   const filteredMedicines = useMemo(() => {
-    if (!medicinesData) return [];
-    return medicinesData.filter(med => {
+    return effectiveMedicines.filter(med => {
       const matchesSearch = med.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (med.manufacturer && med.manufacturer.toLowerCase().includes(searchTerm.toLowerCase()));
-      const matchesCategory = selectedCategory === 'ALL' || med.category === selectedCategory || med.categoryId === selectedCategory;
-      return matchesSearch && matchesCategory && med.isActive;
+      const matchesCategory = selectedCategory === 'ALL' || med.category === selectedCategory || med.categoryId === selectedCategory || med.category?.id === selectedCategory;
+      return matchesSearch && matchesCategory && med.isActive !== false;
     });
-  }, [medicinesData, searchTerm, selectedCategory]);
+  }, [effectiveMedicines, searchTerm, selectedCategory]);
 
   // Cart fallback calculations
   const rawSubtotal = useMemo(() => {
@@ -192,6 +324,10 @@ export const POS = () => {
 
   // Cart handlers
   const addToCart = (med) => {
+    if (!isOnline && isOfflineBlockedMedicine(med)) {
+      toast.error(`"${med.name}" is controlled / prescription-only and requires an online connection.`);
+      return;
+    }
     if (med.stock <= 0) {
       toast.error(`${med.name} is out of stock`);
       return;
@@ -275,9 +411,63 @@ export const POS = () => {
     setTaxPreview(null);
   };
 
+  const queueOrderLocally = async (payload, snapshotCart) => {
+    const localTax = calculateLocalOrderTax(
+      snapshotCart,
+      user?.business || { taxEnabled: true, taxRate: 0, currency },
+      { discountPercent: payload.discountPercent, discountValue: payload.discountValue }
+    );
+    const entry = await queueOfflineOrder({
+      businessId: effectiveBusinessId,
+      payload,
+      summary: {
+        subtotal: localTax.subtotal,
+        discountAmount: localTax.discountAmount,
+        taxRate: localTax.taxRate,
+        taxAmount: localTax.taxAmount,
+        totalAmount: localTax.totalAmount,
+        currency: localTax.currency,
+        customerName: payload.customerName,
+        paymentMethod: payload.paymentMethod,
+        itemCount: snapshotCart.reduce((s, i) => s + i.quantity, 0)
+      }
+    });
+
+    setCompletedOrder({
+      orderId: entry.tempNumber,
+      isOfflineReceipt: true,
+      orderDate: entry.createdAt,
+      paymentMethod: payload.paymentMethod,
+      subtotal: localTax.subtotal,
+      discountAmount: localTax.discountAmount,
+      taxRate: localTax.taxRate,
+      taxAmount: localTax.taxAmount,
+      totalAmount: localTax.totalAmount,
+      currency: localTax.currency,
+      customer: { name: payload.customerName, phone: payload.customerPhone },
+      cashier: { id: user?.id, name: user?.name },
+      business: user?.business || {},
+      items: localTax.items.map((i) => ({
+        medicineId: i.medicineId,
+        name: i.name,
+        quantity: i.quantity,
+        price: i.price,
+        isTaxable: i.isTaxable,
+        priceIncludesTax: i.priceIncludesTax,
+        subtotal: i.lineSubtotal,
+        taxAmount: i.lineTax,
+        lineTotal: i.lineTotal
+      }))
+    });
+    setReceiptModalOpen(true);
+    toast.success(`Saved offline (${entry.tempNumber}) — will sync automatically when online`);
+    clearCart();
+    await refreshPendingQueue();
+  };
+
   // Checkout Mutation
   const checkoutMutation = useMutation(
-    (orderPayload) => axios.post('/api/orders/pos', orderPayload),
+    ({ payload }) => axios.post('/api/orders/pos', payload),
     {
       onSuccess: (res) => {
         const orderData = res.data.data;
@@ -289,16 +479,34 @@ export const POS = () => {
         queryClient.invalidateQueries('recent-orders');
         queryClient.invalidateQueries('business-analytics');
       },
-      onError: (err) => {
+      onError: async (err, variables) => {
+        if (isNetworkOfflineError(err)) {
+          setIsOnline(false);
+          const hasBlocked = (variables?.snapshotCart || []).some((item) => isOfflineBlockedMedicine(item));
+          if (hasBlocked) {
+            toast.error('Connection lost — controlled/prescription items cannot be completed offline');
+            return;
+          }
+          await queueOrderLocally(variables.payload, variables.snapshotCart);
+          return;
+        }
         toast.error(err.response?.data?.message || 'Failed to complete sale');
       }
     }
   );
 
-  const handleCheckout = () => {
+  const handleCheckout = async () => {
     if (cart.length === 0) {
       toast.error('Your cart is empty');
       return;
+    }
+
+    if (!isOnline) {
+      const blockedItem = cart.find((item) => isOfflineBlockedMedicine(item));
+      if (blockedItem) {
+        toast.error(`"${blockedItem.name}" is controlled / prescription-only and cannot be sold offline.`);
+        return;
+      }
     }
 
     let finalCustomerName = 'Walk-in Guest';
@@ -309,7 +517,7 @@ export const POS = () => {
       finalCustomerName = customerName.trim() || 'Walk-in Customer';
       finalCustomerPhone = customerPhone.trim() || null;
     } else if (customerType === 'registered') {
-      const selectedUser = usersData?.find(u => u.id === parseInt(selectedUserId, 10));
+      const selectedUser = effectiveUsers?.find(u => u.id === parseInt(selectedUserId, 10));
       if (!selectedUser) {
         toast.error('Please select a registered customer');
         return;
@@ -320,6 +528,7 @@ export const POS = () => {
     }
 
     const payload = {
+      clientRef: generateClientRef(),
       items: cart.map(item => ({
         medicineId: item.id,
         quantity: item.quantity
@@ -333,7 +542,12 @@ export const POS = () => {
       notes: notes.trim() || null
     };
 
-    checkoutMutation.mutate(payload);
+    if (!isOnline) {
+      await queueOrderLocally(payload, [...cart]);
+      return;
+    }
+
+    checkoutMutation.mutate({ payload, snapshotCart: [...cart] });
   };
 
   const handlePrint = () => {
@@ -354,9 +568,26 @@ export const POS = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {!isOnline && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-lg bg-amber-100 text-amber-800 border border-amber-300">
+              <WifiOff className="w-3.5 h-3.5" />
+              {t('Offline Mode (OTC Only)')}
+            </span>
+          )}
+          {pendingOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setQueueModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg text-blue-800 bg-blue-50 border border-blue-200 hover:bg-blue-100 shadow-sm"
+            >
+              <CloudOff className="w-3.5 h-3.5" />
+              {t('Pending Sync')} ({pendingOrders.length})
+            </button>
+          )}
           <button
             onClick={() => refetchMedicines()}
-            className="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 shadow-sm"
+            disabled={!isOnline}
+            className="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-50 shadow-sm"
           >
             <RefreshCw className="w-3.5 h-3.5 me-1.5" />
             {t('Refresh Catalog')}
@@ -400,7 +631,7 @@ export const POS = () => {
               >
                 {t('All Items')}
               </button>
-              {categoriesData?.map(cat => (
+              {effectiveCategories?.map(cat => (
                 <button
                   key={cat.id}
                   onClick={() => setSelectedCategory(cat.name)}
@@ -571,7 +802,7 @@ const isOutOfStock = med.stock <= 0;
                   className="w-full px-2.5 py-1 text-xs border border-gray-300 rounded-md outline-none focus:border-blue-500 bg-white"
                 >
                   <option value="">{t('-- Select Customer --')}</option>
-                  {usersData?.map(u => (
+                  {effectiveUsers?.map(u => (
                     <option key={u.id} value={u.id}>{u.name} ({u.phone || u.email})</option>
                   ))}
                 </select>
@@ -822,7 +1053,9 @@ const previewItem = taxPreview?.items?.find(pi => pi.medicineId === item.id);
                 )}
 
                 <div className="border-b border-gray-300 my-2"></div>
-                <p className="font-bold text-xs">{t('OFFICIAL SALES RECEIPT')}</p>
+                <p className="font-bold text-xs">
+                  {completedOrder.isOfflineReceipt ? t('OFFLINE RECEIPT (PENDING SYNC)') : t('OFFICIAL SALES RECEIPT')}
+                </p>
                 <p className="text-[11px]">{t('Invoice: #')}{completedOrder.orderId} | {new Date(completedOrder.orderDate).toLocaleString()}</p>
                 <p className="text-[11px]">{t('Cashier:')} {completedOrder.cashier?.name} {t('| Cust:')} {completedOrder.customer?.name}</p>
               </div>
@@ -861,6 +1094,12 @@ const previewItem = taxPreview?.items?.find(pi => pi.medicineId === item.id);
                   <span>{t('Subtotal:')}</span>
                   <span>{formatCurrency(completedOrder.subtotal, completedOrder.currency)}</span>
                 </div>
+                {parseFloat(completedOrder.discountAmount) > 0 && (
+                  <div className="flex justify-between text-[11px] text-emerald-700">
+                    <span>{t('Discount:')}</span>
+                    <span>-{formatCurrency(completedOrder.discountAmount, completedOrder.currency)}</span>
+                  </div>
+                )}
                 {parseFloat(completedOrder.taxAmount) > 0 && (
                   <div className="flex justify-between text-[11px] text-gray-700">
                     <span>{t('Tax (')}{((parseFloat(completedOrder.taxRate) || 0) * 100).toFixed(2)}%):</span>
@@ -897,6 +1136,79 @@ const previewItem = taxPreview?.items?.find(pi => pi.medicineId === item.id);
                 className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-lg font-bold text-xs"
               >
                 {t('Close & Next Sale')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Pending Offline Orders Sync Modal */}
+      {queueModalOpen && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2 font-bold text-gray-900">
+                <CloudOff className="w-5 h-5 text-blue-600" />
+                <span>{t('Offline Pending Orders')} ({pendingOrders.length})</span>
+              </div>
+              <button onClick={() => setQueueModalOpen(false)} className="text-gray-400 hover:text-gray-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {pendingOrders.length === 0 ? (
+              <p className="text-sm text-gray-500 text-center py-6">{t('No pending offline orders.')}</p>
+            ) : (
+              <div className="space-y-2">
+                {pendingOrders.map((entry) => (
+                  <div key={entry.clientRef} className="p-3 rounded-xl border border-gray-200 bg-gray-50 flex items-start justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-gray-900">{entry.tempNumber}</span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          entry.status === 'FAILED' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {entry.status}
+                        </span>
+                      </div>
+                      <p className="text-gray-600">
+                        {entry.summary?.customerName || 'Walk-in'} • {entry.summary?.itemCount || 0} {t('items')} • {entry.summary?.paymentMethod}
+                      </p>
+                      <p className="font-bold text-blue-700">
+                        {formatCurrency(entry.summary?.totalAmount || 0, entry.summary?.currency || currency)}
+                      </p>
+                      {entry.lastError && (
+                        <p className="text-[11px] text-red-600 font-medium">{entry.lastError}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeOfflineOrder(entry.clientRef).then(refreshPendingQueue)}
+                      className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                      title={t('Discard offline order')}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setQueueModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-lg"
+              >
+                {t('Close')}
+              </button>
+              <button
+                type="button"
+                disabled={!isOnline || syncing || pendingOrders.length === 0}
+                onClick={() => handleSyncNow(false)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm"
+              >
+                <UploadCloud className="w-4 h-4" />
+                {syncing ? t('Syncing...') : t('Sync Now')}
               </button>
             </div>
           </div>

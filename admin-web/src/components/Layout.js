@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from '../i18n';
 import { getUserMenuAccess } from '../utils/menuAccess';
+import { countOfflineOrders, OFFLINE_QUEUE_EVENT } from '../utils/offlinePos';
 import {
   LayoutDashboard,
   Calculator,
@@ -24,12 +25,16 @@ import {
   ChevronDown,
   ShieldAlert,
   ShieldCheck,
-  Settings as SettingsIcon
+  Settings as SettingsIcon,
+  WifiOff,
+  CloudOff
 } from 'lucide-react';
 
 export const Layout = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
   const {
@@ -42,6 +47,26 @@ export const Layout = ({ children }) => {
     switchToBusiness
   } = useAuth();
   const { lang, setLang, t } = useTranslation();
+
+  const effectiveBusinessId = activeBusinessId || user?.businessId || user?.business?.id || null;
+
+  useEffect(() => {
+    const refreshCount = () => {
+      countOfflineOrders(effectiveBusinessId).then(setPendingOfflineCount).catch(() => {});
+    };
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+
+    refreshCount();
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener(OFFLINE_QUEUE_EVENT, refreshCount);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener(OFFLINE_QUEUE_EVENT, refreshCount);
+    };
+  }, [effectiveBusinessId]);
 
   // Navigation for Business Owners (Full features)
   const businessOwnerNavigation = [
@@ -196,21 +221,29 @@ export const Layout = ({ children }) => {
           <nav className="flex-1 space-y-1 px-3 py-4 overflow-y-auto">
             {navigation.map((item) => {
               const isActive = location.pathname === item.href || (item.href !== '/dashboard' && item.href !== '/super-admin/dashboard' && location.pathname.startsWith(item.href));
+              const offlineBlocked = !isOnline && item.key !== 'pos';
               return (
                 <Link
                   key={item.name}
-                  to={item.href}
+                  to={offlineBlocked ? '/pos' : item.href}
+                  title={offlineBlocked ? t('Requires internet connection') : undefined}
                   className={`group flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-all ${
-                    isActive
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                    offlineBlocked
+                      ? 'text-gray-400 cursor-not-allowed opacity-60'
+                      : isActive
+                        ? 'bg-blue-50 text-blue-700 font-semibold'
+                        : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
                   }`}
                 >
                   <div className="flex items-center">
-                    <item.icon className={`me-3 h-5 w-5 transition-colors ${isActive ? 'text-blue-600' : 'text-gray-400 group-hover:text-gray-600'}`} />
+                    <item.icon className={`me-3 h-5 w-5 transition-colors ${isActive && !offlineBlocked ? 'text-blue-600' : 'text-gray-400 group-hover:text-gray-600'}`} />
                     {item.name}
                   </div>
-                  {item.badge && (
+                  {offlineBlocked ? (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-500">
+                      {t('Online')}
+                    </span>
+                  ) : item.badge && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-800">
                       {item.badge}
                     </span>
@@ -289,6 +322,23 @@ export const Layout = ({ children }) => {
           </div>
 
           <div className="flex items-center gap-4">
+            {/* Offline Status & Pending Sync Badge */}
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                <WifiOff className="w-3.5 h-3.5" />
+                {t('Offline POS')}
+              </span>
+            )}
+            {pendingOfflineCount > 0 && (
+              <Link
+                to="/pos"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-200 hover:bg-blue-200"
+              >
+                <CloudOff className="w-3.5 h-3.5" />
+                {t('Pending Sync:')} {pendingOfflineCount}
+              </Link>
+            )}
+
             {/* Language Switcher */}
             <div className="flex items-center bg-gray-100 p-0.5 rounded-lg text-xs font-bold">
               <button

@@ -288,6 +288,7 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
   body('prescriptionId').optional().isInt({ min: 1 }).withMessage('Valid prescription ID if provided'),
   body('discountPercent').optional({ nullable: true }).isFloat({ min: 0, max: 100 }).withMessage('Discount percentage must be between 0 and 100'),
   body('discountValue').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('Discount value must be non-negative'),
+  body('clientRef').optional({ checkFalsy: true }).trim().isLength({ min: 3, max: 80 }).withMessage('clientRef must be 3-80 characters'),
   body('notes').optional().trim()
 ], async (req, res) => {
   const connection = await pool.getConnection();
@@ -313,9 +314,11 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
       prescriptionId = null,
       discountPercent = 0,
       discountValue = 0,
+      clientRef = null,
       notes = null
     } = req.body;
 
+    const cleanClientRef = clientRef ? String(clientRef).trim().slice(0, 80) : null;
     const cleanDiscountPct = parseFloat(discountPercent) || 0;
     const cleanDiscountVal = parseFloat(discountValue) || 0;
     if (cleanDiscountPct > 0 && cleanDiscountVal > 0) {
@@ -324,6 +327,44 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
         success: false,
         message: 'Cannot apply both percentage discount and fixed value discount at the same time'
       });
+    }
+
+    // Idempotency check for offline POS sync replays: if this clientRef was already
+    // committed for this business, return the existing order without double-charging.
+    if (cleanClientRef) {
+      const [existingOrders] = await connection.query(
+        `SELECT OrderId, Subtotal, DiscountType, DiscountPercent, DiscountAmount, TaxRate, TaxAmount, TotalAmount,
+                Currency, PaymentMethod, CustomerName, CustomerPhone, CreatedAt
+         FROM Orders
+         WHERE BusinessId = ? AND ClientRef = ?`,
+        [businessId, cleanClientRef]
+      );
+      if (existingOrders.length > 0) {
+        const existing = existingOrders[0];
+        connection.release();
+        return res.status(200).json({
+          success: true,
+          idempotentReplay: true,
+          message: 'Order already synced',
+          data: {
+            orderId: existing.OrderId,
+            clientRef: cleanClientRef,
+            source: 'POS',
+            status: 'Delivered',
+            paymentStatus: 'Paid',
+            paymentMethod: existing.PaymentMethod,
+            subtotal: parseFloat(existing.Subtotal) || 0,
+            discountType: existing.DiscountType || 'none',
+            discountPercent: parseFloat(existing.DiscountPercent) || 0,
+            discountAmount: parseFloat(existing.DiscountAmount) || 0,
+            taxRate: parseFloat(existing.TaxRate) || 0,
+            taxAmount: parseFloat(existing.TaxAmount) || 0,
+            totalAmount: parseFloat(existing.TotalAmount) || 0,
+            currency: existing.Currency || 'USD',
+            createdAt: existing.CreatedAt
+          }
+        });
+      }
     }
 
     await connection.beginTransaction();
@@ -480,8 +521,8 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
     // 5. Create Orders record (Source = 'POS', Status = 'Delivered', PaymentStatus = 'Paid')
     const [orderResult] = await connection.query(
       `INSERT INTO Orders 
-       (BusinessId, UserId, Status, Source, Subtotal, DiscountType, DiscountPercent, DiscountAmount, TaxRate, TaxAmount, TotalAmount, Currency, DeliveryAddress, CustomerName, CustomerPhone, PaymentMethod, PaymentStatus, PrescriptionId, CreatedBy, Notes)
-       VALUES (?, ?, 'Delivered', 'POS', ?, ?, ?, ?, ?, ?, ?, ?, 'Counter Sale (POS)', ?, ?, ?, 'Paid', ?, ?, ?)`,
+       (BusinessId, UserId, Status, Source, Subtotal, DiscountType, DiscountPercent, DiscountAmount, TaxRate, TaxAmount, TotalAmount, Currency, DeliveryAddress, CustomerName, CustomerPhone, PaymentMethod, PaymentStatus, PrescriptionId, CreatedBy, ClientRef, Notes)
+       VALUES (?, ?, 'Delivered', 'POS', ?, ?, ?, ?, ?, ?, ?, ?, 'Counter Sale (POS)', ?, ?, ?, 'Paid', ?, ?, ?, ?)`,
       [
         businessId,
         effectiveUserId,
@@ -498,6 +539,7 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
         paymentMethod,
         prescriptionId || null,
         staffUserId,
+        cleanClientRef,
         notes
       ]
     );
@@ -576,6 +618,7 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
       message: 'POS checkout completed successfully',
       data: {
         orderId,
+        clientRef: cleanClientRef,
         orderNumber: `POS-${orderId}`,
         orderDate: new Date().toISOString(),
         source: 'POS',
