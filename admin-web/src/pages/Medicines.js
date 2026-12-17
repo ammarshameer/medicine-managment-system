@@ -24,6 +24,9 @@ const emptyForm = {
   description: '',
   price: '',
   stock: '',
+  purchaseUnit: 'Box',
+  baseUnit: 'Piece',
+  unitsPerPack: '1',
   expiryDate: '',
   manufacturer: '',
   requiresPrescription: false,
@@ -84,11 +87,14 @@ const { format } = useCurrency();
         name: payload.name.trim(),
         price: parseFloat(payload.price),
         stock: parseInt(payload.stock, 10),
+        purchaseUnit: payload.purchaseUnit || 'Box',
+        baseUnit: payload.baseUnit || 'Piece',
+        unitsPerPack: Math.max(1, parseInt(payload.unitsPerPack, 10) || 1),
         requiresPrescription: !!payload.requiresPrescription,
         deaSchedule: payload.deaSchedule || 'None',
         uaeClassification: payload.uaeClassification || 'OTC',
         isTaxable: payload.isTaxable !== false,
-        priceIncludesTax: Boolean(payload.priceIncludesTax),
+        priceIncludesTax: payload.isTaxable !== false ? Boolean(payload.priceIncludesTax) : false,
         ...(payload.description && { description: payload.description }),
         ...(payload.manufacturer && { manufacturer: payload.manufacturer }),
         ...(payload.categoryId && { categoryId: parseInt(payload.categoryId, 10) }),
@@ -130,6 +136,9 @@ const { format } = useCurrency();
       description: medicine.description || '',
       price: medicine.price != null ? String(medicine.price) : '',
       stock: medicine.stock != null ? String(medicine.stock) : '',
+      purchaseUnit: medicine.purchaseUnit || 'Box',
+      baseUnit: medicine.baseUnit || 'Piece',
+      unitsPerPack: medicine.unitsPerPack != null ? String(medicine.unitsPerPack) : '1',
       expiryDate: medicine.expiryDate ? medicine.expiryDate.slice(0, 10) : '',
       manufacturer: medicine.manufacturer || '',
       requiresPrescription: !!medicine.requiresPrescription,
@@ -148,7 +157,13 @@ const { format } = useCurrency();
 
   const handleFormChange = (e) => {
     const { name, value, type, checked } = e.target;
-    setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
+    setFormData(prev => {
+      const next = { ...prev, [name]: type === 'checkbox' ? checked : value };
+      if (name === 'isTaxable' && !checked) {
+        next.priceIncludesTax = false;
+      }
+      return next;
+    });
   };
 
   const handleFormSubmit = (e) => {
@@ -566,6 +581,55 @@ const pageNum = Math.max(1, page - 2) + i;
                 </select>
               </div>
 
+              {/* Bulk Purchase -> Piece Selling Unit Conversion */}
+              <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3 bg-blue-50/60 p-3 rounded-lg border border-blue-100">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t('Purchase Unit (Bulk)')}</label>
+                  <select
+                    name="purchaseUnit"
+                    value={formData.purchaseUnit}
+                    onChange={handleFormChange}
+                    className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="Box">{t('Box')}</option>
+                    <option value="Pack">{t('Pack')}</option>
+                    <option value="Carton">{t('Carton')}</option>
+                    <option value="Strip">{t('Strip')}</option>
+                    <option value="Bottle">{t('Bottle')}</option>
+                    <option value="Piece">{t('Piece')}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t('Selling Unit (Piece)')}</label>
+                  <select
+                    name="baseUnit"
+                    value={formData.baseUnit}
+                    onChange={handleFormChange}
+                    className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="Piece">{t('Piece')}</option>
+                    <option value="Tablet">{t('Tablet')}</option>
+                    <option value="Capsule">{t('Capsule')}</option>
+                    <option value="Strip">{t('Strip')}</option>
+                    <option value="Bottle">{t('Bottle')}</option>
+                    <option value="Vial">{t('Vial')}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t('Pieces per Pack')}</label>
+                  <input
+                    type="number"
+                    name="unitsPerPack"
+                    min="1"
+                    step="1"
+                    value={formData.unitsPerPack}
+                    onChange={handleFormChange}
+                    className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
+                    placeholder="e.g. 10 or 100"
+                  />
+                </div>
+              </div>
+
               {/* Tax Settings */}
               <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3 bg-gray-50 p-3 rounded-lg border border-gray-200">
                 <div className="flex items-center">
@@ -578,7 +642,7 @@ const pageNum = Math.max(1, page - 2) + i;
                     id="isTaxable"
                   />
                   <label htmlFor="isTaxable" className="ms-2 text-xs font-semibold text-gray-700">
-                    {t('Taxable Product')}
+                    {t('VAT / Tax Applicable')}
                   </label>
                 </div>
 
@@ -587,12 +651,13 @@ const pageNum = Math.max(1, page - 2) + i;
                     type="checkbox"
                     name="priceIncludesTax"
                     checked={formData.priceIncludesTax}
+                    disabled={!formData.isTaxable}
                     onChange={handleFormChange}
-                    className="h-4 w-4 text-blue-600 border-gray-300 rounded"
+                    className="h-4 w-4 text-blue-600 border-gray-300 rounded disabled:opacity-50"
                     id="priceIncludesTax"
                   />
-                  <label htmlFor="priceIncludesTax" className="ms-2 text-xs font-semibold text-gray-700">
-                    {t('Price Includes Tax (VAT)')}
+                  <label htmlFor="priceIncludesTax" className={`ms-2 text-xs font-semibold ${formData.isTaxable ? 'text-gray-700' : 'text-gray-400'}`}>
+                    {t('VAT Inclusive (Unchecked = Exclusive)')}
                   </label>
                 </div>
 

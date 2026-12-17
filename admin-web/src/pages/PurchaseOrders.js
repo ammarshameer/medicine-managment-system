@@ -120,7 +120,7 @@ const { currency, format } = useCurrency();
       orderDate: new Date().toISOString().slice(0, 10),
       status: 'Ordered',
       notes: '',
-      items: [{ medicineId: '', quantity: 1, unitCost: 0 }]
+      items: [{ medicineId: '', quantity: 1, unitsPerPack: 1, purchaseUnit: 'Box', baseUnit: 'Piece', unitCost: 0 }]
     });
   };
 
@@ -129,11 +129,16 @@ const { currency, format } = useCurrency();
     const newItems = [...formData.items];
     newItems[index] = { ...newItems[index], [field]: value };
 
-    // If medicine is picked, auto-populate current average cost or price as default unitCost
+    // If medicine is picked, auto-populate pack conversion & default pack cost
     if (field === 'medicineId') {
       const selectedMed = medicinesData?.find(m => m.id === parseInt(value, 10));
       if (selectedMed) {
-        newItems[index].unitCost = selectedMed.averageCost > 0 ? selectedMed.averageCost : selectedMed.price;
+        const packSize = Math.max(1, parseInt(selectedMed.unitsPerPack, 10) || 1);
+        const perPieceCost = selectedMed.averageCost > 0 ? selectedMed.averageCost : selectedMed.price;
+        newItems[index].purchaseUnit = selectedMed.purchaseUnit || 'Box';
+        newItems[index].baseUnit = selectedMed.baseUnit || 'Piece';
+        newItems[index].unitsPerPack = packSize;
+        newItems[index].unitCost = Math.round(perPieceCost * packSize * 100) / 100;
       }
     }
 
@@ -143,7 +148,7 @@ const { currency, format } = useCurrency();
   const addItemRow = () => {
     setFormData({
       ...formData,
-      items: [...formData.items, { medicineId: '', quantity: 1, unitCost: 0 }]
+      items: [...formData.items, { medicineId: '', quantity: 1, unitsPerPack: 1, purchaseUnit: 'Box', baseUnit: 'Piece', unitCost: 0 }]
     });
   };
 
@@ -188,6 +193,8 @@ const { currency, format } = useCurrency();
       items: formData.items.map(i => ({
         medicineId: parseInt(i.medicineId, 10),
         quantity: parseInt(i.quantity, 10),
+        unitsPerPack: Math.max(1, parseInt(i.unitsPerPack, 10) || 1),
+        purchaseUnit: i.purchaseUnit || 'Box',
         unitCost: parseFloat(i.unitCost)
       }))
     });
@@ -439,64 +446,97 @@ switch (status) {
                   </button>
                 </div>
 
-                <div className="space-y-2 border border-gray-200 p-3 rounded-xl bg-gray-50 max-h-48 overflow-y-auto">
-                  {formData.items.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2 bg-white p-2 rounded-lg border border-gray-200">
-                      <div className="flex-1">
-                        <select
-                          required
-                          value={item.medicineId}
-                          onChange={(e) => handleItemChange(idx, 'medicineId', e.target.value)}
-                          className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-                        >
-                          <option value="">{t('-- Select Medicine --')}</option>
-                          {medicinesData?.map(m => (
-                            <option key={m.id} value={m.id}>{m.name} {t('(Stock:')} {m.stock})</option>
-                          ))}
-                        </select>
-                      </div>
+                <div className="space-y-2 border border-gray-200 p-3 rounded-xl bg-gray-50 max-h-56 overflow-y-auto">
+                  {formData.items.map((item, idx) => {
+                    const packSize = Math.max(1, parseInt(item.unitsPerPack, 10) || 1);
+                    const bulkQty = parseInt(item.quantity, 10) || 0;
+                    const totalPieces = bulkQty * packSize;
+                    const pieceCost = packSize > 0 ? (parseFloat(item.unitCost) || 0) / packSize : 0;
+                    return (
+                    <div key={idx} className="bg-white p-2 rounded-lg border border-gray-200 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1">
+                          <select
+                            required
+                            value={item.medicineId}
+                            onChange={(e) => handleItemChange(idx, 'medicineId', e.target.value)}
+                            className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                          >
+                            <option value="">{t('-- Select Medicine --')}</option>
+                            {medicinesData?.map(m => (
+                              <option key={m.id} value={m.id}>
+                                {m.name} {t('(Stock:')} {m.stock} {m.baseUnit || 'Piece'})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
 
-                      <div className="w-20">
-                        <input
-                          type="number"
-                          min="1"
-                          required
-                          placeholder={t('Qty')}
-                          value={item.quantity}
-                          onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg text-center outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
-                        />
-                      </div>
-
-                      <div className="w-32">
-                        <div className="relative">
-                          <span className="absolute start-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-400 font-bold">{currency}</span>
+                        <div className="w-20">
                           <input
                             type="number"
-                            step="0.01"
-                            min="0.01"
+                            min="1"
                             required
-                            placeholder={t('UnitCost')}
-                            value={item.unitCost}
-                            onChange={(e) => handleItemChange(idx, 'unitCost', e.target.value)}
-                            className="w-full ps-8 pe-2 py-1.5 text-xs border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 font-bold text-end"
+                            title={t('Bulk Qty (Packs/Boxes)')}
+                            placeholder={t('Packs')}
+                            value={item.quantity}
+                            onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
+                            className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg text-center outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
                           />
                         </div>
-                      </div>
 
-                      <div className="w-24 text-end text-xs font-bold text-gray-800">
-                        {format((item.quantity || 0) * (item.unitCost || 0))}
-                      </div>
+                        <div className="w-20">
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            title={t('Pieces per Pack')}
+                            placeholder={t('Pcs/Pk')}
+                            value={item.unitsPerPack || 1}
+                            onChange={(e) => handleItemChange(idx, 'unitsPerPack', e.target.value)}
+                            className="w-full px-2 py-1.5 text-xs border border-blue-200 bg-blue-50/40 rounded-lg text-center outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
+                          />
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={() => removeItemRow(idx)}
-                        className="p-1.5 text-red-500 hover:text-red-700"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        <div className="w-28">
+                          <div className="relative">
+                            <span className="absolute start-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-400 font-bold">{currency}</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              required
+                              title={t('Cost per Bulk Pack')}
+                              placeholder={t('PackCost')}
+                              value={item.unitCost}
+                              onChange={(e) => handleItemChange(idx, 'unitCost', e.target.value)}
+                              className="w-full ps-8 pe-2 py-1.5 text-xs border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 font-bold text-end"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="w-24 text-end text-xs font-bold text-gray-800">
+                          {format(bulkQty * (parseFloat(item.unitCost) || 0))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => removeItemRow(idx)}
+                          className="p-1.5 text-red-500 hover:text-red-700"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-gray-500 flex justify-between px-1">
+                        <span>
+                          {t('Stock In:')} <strong className="text-blue-700">{bulkQty} {item.purchaseUnit || 'Box'} × {packSize} = {totalPieces} {item.baseUnit || 'Piece'}</strong>
+                        </span>
+                        <span>
+                          {t('Cost/Piece:')} <strong className="text-gray-700">{format(pieceCost)}</strong>
+                        </span>
+                      </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="flex justify-end p-2 bg-blue-50 rounded-lg text-xs font-bold text-blue-950">

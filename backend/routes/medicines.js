@@ -76,6 +76,9 @@ router.get('/', [
         m.Price,
         m.AverageCost,
         m.Stock,
+        m.PurchaseUnit,
+        m.BaseUnit,
+        m.UnitsPerPack,
         m.ExpiryDate,
         m.Manufacturer,
         m.ImagePath,
@@ -105,6 +108,9 @@ router.get('/', [
           price: parseFloat(medicine.Price),
           averageCost: parseFloat(medicine.AverageCost || 0),
           stock: medicine.Stock,
+          purchaseUnit: medicine.PurchaseUnit || 'Box',
+          baseUnit: medicine.BaseUnit || 'Piece',
+          unitsPerPack: parseInt(medicine.UnitsPerPack, 10) || 1,
           expiryDate: medicine.ExpiryDate,
           manufacturer: medicine.Manufacturer,
           imagePath: medicine.ImagePath,
@@ -170,6 +176,9 @@ router.get('/:id', authenticateToken, requireTenant, [
         m.Description,
         m.Price,
         m.Stock,
+        m.PurchaseUnit,
+        m.BaseUnit,
+        m.UnitsPerPack,
         m.ExpiryDate,
         m.Manufacturer,
         m.ImagePath,
@@ -199,6 +208,9 @@ router.get('/:id', authenticateToken, requireTenant, [
         description: medicine.Description,
         price: parseFloat(medicine.Price),
         stock: medicine.Stock,
+        purchaseUnit: medicine.PurchaseUnit || 'Box',
+        baseUnit: medicine.BaseUnit || 'Piece',
+        unitsPerPack: parseInt(medicine.UnitsPerPack, 10) || 1,
         expiryDate: medicine.ExpiryDate,
         manufacturer: medicine.Manufacturer,
         imagePath: medicine.ImagePath,
@@ -256,8 +268,14 @@ router.post('/', authenticateToken, requireTenant, requireBusinessOwnerAccess, [
       deaSchedule = 'None',
       uaeClassification = 'OTC',
       isTaxable = true,
-      priceIncludesTax = false
+      priceIncludesTax = false,
+      purchaseUnit = 'Box',
+      baseUnit = 'Piece',
+      unitsPerPack = 1
     } = req.body;
+    const cleanUnitsPerPack = Math.max(1, parseInt(unitsPerPack, 10) || 1);
+    const cleanPurchaseUnit = String(purchaseUnit || 'Box').trim().slice(0, 30) || 'Box';
+    const cleanBaseUnit = String(baseUnit || 'Piece').trim().slice(0, 30) || 'Piece';
 
     // Get businessId from authenticated user (SUPER_ADMIN can specify businessId)
     const businessId = resolveBusinessId(req);
@@ -286,10 +304,10 @@ router.post('/', authenticateToken, requireTenant, requireBusinessOwnerAccess, [
     // Insert medicine with businessId
     const result = await dbQuery(`
       INSERT INTO Medicines 
-      (BusinessId, Name, CategoryId, Description, Price, Stock, ExpiryDate, Manufacturer, RequiresPrescription, DEASchedule, UAEClassification, IsTaxable, PriceIncludesTax)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (BusinessId, Name, CategoryId, Description, Price, Stock, PurchaseUnit, BaseUnit, UnitsPerPack, ExpiryDate, Manufacturer, RequiresPrescription, DEASchedule, UAEClassification, IsTaxable, PriceIncludesTax)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
-      businessId, name, categoryId, description, price, stock, expiryDate || null, manufacturer, 
+      businessId, name, categoryId, description, price, stock, cleanPurchaseUnit, cleanBaseUnit, cleanUnitsPerPack, expiryDate || null, manufacturer, 
       requiresPrescription, deaSchedule, uaeClassification, isTaxable ? 1 : 0, priceIncludesTax ? 1 : 0
     ]);
 
@@ -302,6 +320,9 @@ router.post('/', authenticateToken, requireTenant, requireBusinessOwnerAccess, [
         m.Description,
         m.Price,
         m.Stock,
+        m.PurchaseUnit,
+        m.BaseUnit,
+        m.UnitsPerPack,
         m.ExpiryDate,
         m.Manufacturer,
         m.RequiresPrescription,
@@ -328,6 +349,9 @@ router.post('/', authenticateToken, requireTenant, requireBusinessOwnerAccess, [
         description: medicine.Description,
         price: parseFloat(medicine.Price),
         stock: medicine.Stock,
+        purchaseUnit: medicine.PurchaseUnit || 'Box',
+        baseUnit: medicine.BaseUnit || 'Piece',
+        unitsPerPack: parseInt(medicine.UnitsPerPack, 10) || 1,
         expiryDate: medicine.ExpiryDate,
         manufacturer: medicine.Manufacturer,
         requiresPrescription: Boolean(medicine.RequiresPrescription),
@@ -386,8 +410,8 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
 
     // Build dynamic update query
     const allowedFields = [
-      'name', 'categoryId', 'description', 'price', 'stock', 'expiryDate', 
-      'manufacturer', 'requiresPrescription', 'isActive', 'deaSchedule', 
+      'name', 'categoryId', 'description', 'price', 'stock', 'purchaseUnit', 'baseUnit', 'unitsPerPack',
+      'expiryDate', 'manufacturer', 'requiresPrescription', 'isActive', 'deaSchedule',
       'uaeClassification', 'isTaxable', 'priceIncludesTax'
     ];
     const fieldMapping = {
@@ -396,6 +420,9 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
       description: 'Description',
       price: 'Price',
       stock: 'Stock',
+      purchaseUnit: 'PurchaseUnit',
+      baseUnit: 'BaseUnit',
+      unitsPerPack: 'UnitsPerPack',
       expiryDate: 'ExpiryDate',
       manufacturer: 'Manufacturer',
       requiresPrescription: 'RequiresPrescription',
@@ -452,6 +479,9 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
         m.Description,
         m.Price,
         m.Stock,
+        m.PurchaseUnit,
+        m.BaseUnit,
+        m.UnitsPerPack,
         m.ExpiryDate,
         m.Manufacturer,
         m.ImagePath,
@@ -487,6 +517,9 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
         description: medicine.Description,
         price: parseFloat(medicine.Price),
         stock: medicine.Stock,
+        purchaseUnit: medicine.PurchaseUnit || 'Box',
+        baseUnit: medicine.BaseUnit || 'Piece',
+        unitsPerPack: parseInt(medicine.UnitsPerPack, 10) || 1,
         expiryDate: medicine.ExpiryDate,
         manufacturer: medicine.Manufacturer,
         imagePath: medicine.ImagePath,

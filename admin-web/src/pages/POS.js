@@ -69,8 +69,28 @@ export const POS = () => {
   const [customerPhone, setCustomerPhone] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [discountPercent, setDiscountPercent] = useState('');
+  const [discountValue, setDiscountValue] = useState('');
   const [amountTendered, setAmountTendered] = useState('');
   const [notes, setNotes] = useState('');
+
+  // Mutually-exclusive discount flags
+  const hasPercentDiscount = discountPercent !== '' && parseFloat(discountPercent) > 0;
+  const hasValueDiscount = discountValue !== '' && parseFloat(discountValue) > 0;
+
+  const handleDiscountPercentChange = (val) => {
+    setDiscountPercent(val);
+    if (val !== '' && parseFloat(val) > 0) {
+      setDiscountValue('');
+    }
+  };
+
+  const handleDiscountValueChange = (val) => {
+    setDiscountValue(val);
+    if (val !== '' && parseFloat(val) > 0) {
+      setDiscountPercent('');
+    }
+  };
 
   // Payment options follow the tenant's market (business country).
   const businessCountry =
@@ -126,7 +146,9 @@ export const POS = () => {
       try {
         setPreviewLoading(true);
         const res = await axios.post('/api/orders/preview-tax', {
-          items: cart.map(i => ({ medicineId: i.id, quantity: i.quantity }))
+          items: cart.map(i => ({ medicineId: i.id, quantity: i.quantity })),
+          discountPercent: hasPercentDiscount ? parseFloat(discountPercent) : 0,
+          discountValue: hasValueDiscount ? parseFloat(discountValue) : 0
         });
         if (res.data.success) {
           setTaxPreview(res.data.data);
@@ -139,7 +161,7 @@ export const POS = () => {
     }, 150);
 
     return () => clearTimeout(timer);
-  }, [cart]);
+  }, [cart, discountPercent, discountValue, hasPercentDiscount, hasValueDiscount]);
 
   // Filtered medicines
   const filteredMedicines = useMemo(() => {
@@ -159,6 +181,7 @@ export const POS = () => {
 
   const grandTotal = taxPreview ? taxPreview.totalAmount : rawSubtotal;
   const subtotalAmount = taxPreview ? taxPreview.subtotal : rawSubtotal;
+  const discountAmount = taxPreview ? (taxPreview.discountAmount || 0) : 0;
   const taxAmount = taxPreview ? taxPreview.taxAmount : 0;
   const taxRate = taxPreview ? taxPreview.taxRate : 0;
 
@@ -191,6 +214,9 @@ export const POS = () => {
           price: parseFloat(med.price),
           stock: med.stock,
           quantity: 1,
+          purchaseUnit: med.purchaseUnit || 'Box',
+          baseUnit: med.baseUnit || 'Piece',
+          unitsPerPack: parseInt(med.unitsPerPack, 10) || 1,
           isTaxable: med.isTaxable !== false,
           priceIncludesTax: Boolean(med.priceIncludesTax),
           deaSchedule: med.deaSchedule,
@@ -242,6 +268,8 @@ export const POS = () => {
 
   const clearCart = () => {
     setCart([]);
+    setDiscountPercent('');
+    setDiscountValue('');
     setAmountTendered('');
     setNotes('');
     setTaxPreview(null);
@@ -297,6 +325,8 @@ export const POS = () => {
         quantity: item.quantity
       })),
       paymentMethod,
+      discountPercent: hasPercentDiscount ? parseFloat(discountPercent) : 0,
+      discountValue: hasValueDiscount ? parseFloat(discountValue) : 0,
       customerName: finalCustomerName,
       customerPhone: finalCustomerPhone,
       userId: finalUserId,
@@ -598,6 +628,16 @@ const previewItem = taxPreview?.items?.find(pi => pi.medicineId === item.id);
                       >
                         <Plus className="w-3 h-3" />
                       </button>
+                      {item.unitsPerPack > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(item.id, item.unitsPerPack)}
+                          title={`+${item.unitsPerPack} ${item.baseUnit || 'Piece'} (1 ${item.purchaseUnit || 'Box'})`}
+                          className="px-1.5 h-6 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 text-[10px] font-bold"
+                        >
+                          +{item.unitsPerPack}
+                        </button>
+                      )}
                       <button
                         onClick={() => removeFromCart(item.id)}
                         className="p-1 text-red-500 hover:text-red-700 ms-1"
@@ -636,6 +676,43 @@ const previewItem = taxPreview?.items?.find(pi => pi.medicineId === item.id);
               </div>
             </div>
 
+            {/* Mutually-Exclusive Discount (% vs Value) */}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[11px] font-medium text-gray-600 block">
+                  {t('Discount (%)')}
+                </label>
+                <input
+                  id="pos-discount-percent"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  disabled={hasValueDiscount}
+                  placeholder={hasValueDiscount ? t('Disabled (value active)') : '0%'}
+                  value={discountPercent}
+                  onChange={(e) => handleDiscountPercentChange(e.target.value)}
+                  className="w-full px-2.5 py-1 text-xs border border-gray-300 rounded-md outline-none focus:border-blue-500 bg-white font-semibold disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-gray-600 block">
+                  {t('Discount (Value)')}
+                </label>
+                <input
+                  id="pos-discount-value"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  disabled={hasPercentDiscount}
+                  placeholder={hasPercentDiscount ? t('Disabled (% active)') : '0.00'}
+                  value={discountValue}
+                  onChange={(e) => handleDiscountValueChange(e.target.value)}
+                  className="w-full px-2.5 py-1 text-xs border border-gray-300 rounded-md outline-none focus:border-blue-500 bg-white font-semibold disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed"
+                />
+              </div>
+            </div>
+
             {/* Cash Tendered & Change */}
             {paymentMethod === 'Cash' && (
               <div className="grid grid-cols-2 gap-2">
@@ -664,6 +741,14 @@ const previewItem = taxPreview?.items?.find(pi => pi.medicineId === item.id);
                 <span>{t('Subtotal:')}</span>
                 <span className="font-semibold">{format(subtotalAmount)}</span>
               </div>
+              {discountAmount > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <span>
+                    {t('Discount')} {hasPercentDiscount ? `(${discountPercent}%)` : ''}:
+                  </span>
+                  <span className="font-semibold">-{format(discountAmount)}</span>
+                </div>
+              )}
               {taxRate > 0 && (
                 <div className="flex justify-between text-gray-600">
                   <span>{t('Tax (')}{((taxRate) * 100).toFixed(2)}%):</span>

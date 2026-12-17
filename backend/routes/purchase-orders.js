@@ -153,8 +153,9 @@ router.get('/:id', async (req, res) => {
 
     const items = await dbQuery(
       `SELECT 
-        poi.PurchaseOrderItemId, poi.MedicineId, poi.Quantity, poi.UnitCost, poi.Subtotal,
-        m.Name as MedicineName, m.Stock as CurrentStock, m.AverageCost as CurrentAverageCost, m.Price as RetailPrice
+        poi.PurchaseOrderItemId, poi.MedicineId, poi.PurchaseUnit, poi.UnitsPerPack, poi.Quantity, poi.TotalPiecesReceived, poi.UnitCost, poi.Subtotal,
+        m.Name as MedicineName, m.Stock as CurrentStock, m.AverageCost as CurrentAverageCost, m.Price as RetailPrice,
+        m.BaseUnit as BaseUnit
        FROM PurchaseOrderItems poi
        JOIN Medicines m ON poi.MedicineId = m.MedicineId
        WHERE poi.PurchaseOrderId = ? AND poi.BusinessId = ?`,
@@ -186,6 +187,10 @@ router.get('/:id', async (req, res) => {
             id: item.PurchaseOrderItemId,
             medicineId: item.MedicineId,
             medicineName: item.MedicineName,
+            purchaseUnit: item.PurchaseUnit || 'Box',
+            baseUnit: item.BaseUnit || 'Piece',
+            unitsPerPack: parseInt(item.UnitsPerPack, 10) || 1,
+            totalPiecesReceived: parseInt(item.TotalPiecesReceived, 10) || 0,
             currentStock: item.CurrentStock,
             currentAverageCost: parseFloat(item.CurrentAverageCost) || 0,
             retailPrice: parseFloat(item.RetailPrice) || 0,
@@ -251,9 +256,9 @@ router.post('/', [
     }
 
     // Verify all medicines belong to this business
-    const medicineIds = items.map(i => i.medicineId);
+    const medicineIds = [...new Set(items.map(i => i.medicineId))];
     const [medicines] = await connection.query(
-      `SELECT MedicineId, Name FROM Medicines WHERE BusinessId = ? AND MedicineId IN (?)`,
+      `SELECT MedicineId, Name, PurchaseUnit, BaseUnit, UnitsPerPack FROM Medicines WHERE BusinessId = ? AND MedicineId IN (?)`,
       [businessId, medicineIds]
     );
 
@@ -265,6 +270,8 @@ router.post('/', [
       });
     }
 
+    const medMap = new Map(medicines.map((m) => [m.MedicineId, m]));
+
     await connection.beginTransaction();
 
     // Generate Order Number: PO-YYYYMMDD-XXXX
@@ -274,12 +281,17 @@ router.post('/', [
 
     let totalAmount = 0;
     const calculatedItems = items.map(item => {
+      const med = medMap.get(item.medicineId);
       const qty = parseInt(item.quantity, 10);
       const cost = parseFloat(item.unitCost);
+      const unitsPerPack = Math.max(1, parseInt(item.unitsPerPack, 10) || parseInt(med?.UnitsPerPack, 10) || 1);
+      const purchaseUnit = (item.purchaseUnit || med?.PurchaseUnit || 'Box').toString().trim().slice(0, 30);
       const subtotal = Math.round(qty * cost * 100) / 100;
       totalAmount += subtotal;
       return {
         medicineId: item.medicineId,
+        purchaseUnit,
+        unitsPerPack,
         quantity: qty,
         unitCost: cost,
         subtotal
@@ -296,9 +308,9 @@ router.post('/', [
 
     for (const item of calculatedItems) {
       await connection.query(
-        `INSERT INTO PurchaseOrderItems (PurchaseOrderId, BusinessId, MedicineId, Quantity, UnitCost, Subtotal)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [poId, businessId, item.medicineId, item.quantity, item.unitCost, item.subtotal]
+        `INSERT INTO PurchaseOrderItems (PurchaseOrderId, BusinessId, MedicineId, PurchaseUnit, UnitsPerPack, Quantity, UnitCost, Subtotal)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [poId, businessId, item.medicineId, item.purchaseUnit, item.unitsPerPack, item.quantity, item.unitCost, item.subtotal]
       );
     }
 
@@ -380,7 +392,7 @@ router.post('/:id/receive', async (req, res) => {
 
     // Get line items
     const [items] = await connection.query(
-      `SELECT PurchaseOrderItemId, MedicineId, Quantity, UnitCost, Subtotal
+      `SELECT PurchaseOrderItemId, MedicineId, PurchaseUnit, UnitsPerPack, Quantity, UnitCost, Subtotal
        FROM PurchaseOrderItems
        WHERE PurchaseOrderId = ? AND BusinessId = ?`,
       [poId, businessId]
@@ -404,7 +416,7 @@ router.post('/:id/receive', async (req, res) => {
     // Update each medicine atomically
     for (const item of items) {
       const [meds] = await connection.query(
-        `SELECT MedicineId, Stock, AverageCost, Name, DEASchedule, UAEClassification
+        `SELECT MedicineId, Stock, AverageCost, Name, PurchaseUnit, BaseUnit, UnitsPerPack, DEASchedule, UAEClassification
          FROM Medicines
          WHERE MedicineId = ? AND BusinessId = ?
          FOR UPDATE`,
@@ -418,18 +430,23 @@ router.post('/:id/receive', async (req, res) => {
       const med = meds[0];
       const currentStock = parseInt(med.Stock, 10) || 0;
       const currentAvgCost = parseFloat(med.AverageCost) || 0;
-      const addQty = parseInt(item.Quantity, 10);
-      const incomingUnitCost = parseFloat(item.UnitCost);
+      const bulkQty = parseInt(item.Quantity, 10);
+      const unitsPerPack = Math.max(1, parseInt(item.UnitsPerPack, 10) || parseInt(med.UnitsPerPack, 10) || 1);
+      const purchaseUnit = item.PurchaseUnit || med.PurchaseUnit || 'Box';
+      const baseUnit = med.BaseUnit || 'Piece';
+      const addPieces = bulkQty * unitsPerPack;
+      const bulkPackCost = parseFloat(item.UnitCost);
+      const pieceUnitCost = bulkPackCost / unitsPerPack;
 
-      const newStock = currentStock + addQty;
-      // Formula: weighted average cost
-      // newAvgCost = ((currentStock * currentAvgCost) + (addQty * incomingUnitCost)) / newStock
-      const totalInventoryVal = (currentStock * currentAvgCost) + (addQty * incomingUnitCost);
-      const newAvgCost = newStock > 0 
-        ? Math.round((totalInventoryVal / newStock) * 100) / 100 
-        : incomingUnitCost;
+      const newStock = currentStock + addPieces;
+      // Weighted average cost per piece:
+      // newAvgCost = ((currentStock * currentAvgCost) + (addPieces * pieceUnitCost)) / newStock
+      const totalInventoryVal = (currentStock * currentAvgCost) + (addPieces * pieceUnitCost);
+      const newAvgCost = newStock > 0
+        ? Math.round((totalInventoryVal / newStock) * 100) / 100
+        : Math.round(pieceUnitCost * 100) / 100;
 
-      // 1. Update Medicine stock & AverageCost
+      // 1. Update Medicine stock (in pieces) & AverageCost (per piece)
       await connection.query(
         `UPDATE Medicines 
          SET Stock = ?, AverageCost = ? 
@@ -437,7 +454,17 @@ router.post('/:id/receive', async (req, res) => {
         [newStock, newAvgCost, item.MedicineId, businessId]
       );
 
-      // 2. Insert InventoryTransactions record
+      // Record total pieces received on the PO line item
+      await connection.query(
+        `UPDATE PurchaseOrderItems SET TotalPiecesReceived = ? WHERE PurchaseOrderItemId = ?`,
+        [addPieces, item.PurchaseOrderItemId]
+      );
+
+      // 2. Insert InventoryTransactions record (quantity in pieces, noting bulk conversion)
+      const reasonText = unitsPerPack > 1
+        ? `PO Received #${po.OrderNumber}: ${bulkQty} ${purchaseUnit} x ${unitsPerPack} ${baseUnit} = ${addPieces} ${baseUnit} (Unit cost ${pieceUnitCost.toFixed(2)}/${baseUnit})`
+        : `PO Received #${po.OrderNumber} (Unit cost ${pieceUnitCost.toFixed(2)})`;
+
       await connection.query(
         `INSERT INTO InventoryTransactions 
          (BusinessId, MedicineId, TransactionType, Quantity, PreviousStock, NewStock, Reason, PerformedBy)
@@ -445,15 +472,15 @@ router.post('/:id/receive', async (req, res) => {
         [
           businessId,
           item.MedicineId,
-          addQty,
+          addPieces,
           currentStock,
           newStock,
-          `PO Received #${po.OrderNumber} (Unit cost ${incomingUnitCost.toFixed(2)})`,
+          reasonText,
           req.user.UserId
         ]
       );
 
-      // 3. Controlled substances must be logged when received into stock
+      // 3. Controlled substances must be logged when received into stock (in pieces)
       if (isControlledMedicine(med, country)) {
         await insertControlledLog((sql, params) => connection.query(sql, params).then(([rows]) => rows), {
           businessId,
@@ -461,7 +488,7 @@ router.post('/:id/receive', async (req, res) => {
           orderId: null,
           prescriptionId: null,
           action: 'Received',
-          quantity: addQty,
+          quantity: addPieces,
           performedBy: req.user.UserId,
           notes: `PO Received #${po.OrderNumber}`
         });

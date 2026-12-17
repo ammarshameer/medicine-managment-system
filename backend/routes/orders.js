@@ -186,7 +186,21 @@ router.post('/preview-tax', authenticateToken, requireTenant, [
     }
 
     const businessId = req.user.businessId;
-    const { items } = req.body;
+    const { items, discountPercent = 0, discountValue = 0 } = req.body;
+    const pct = parseFloat(discountPercent) || 0;
+    const val = parseFloat(discountValue) || 0;
+    if (pct > 0 && val > 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot apply both percentage discount and fixed value discount at the same time'
+      });
+    }
+    if (pct < 0 || pct > 100 || val < 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid discount value'
+      });
+    }
 
     const businesses = await dbQuery(
       `SELECT Currency, TaxEnabled, TaxRate FROM Businesses WHERE BusinessId = ?`,
@@ -225,16 +239,24 @@ router.post('/preview-tax', authenticateToken, requireTenant, [
       };
     });
 
-    const taxResult = calculateOrderTax(enrichedItems, {
-      taxEnabled: business.TaxEnabled,
-      taxRate: business.TaxRate
-    });
+    const taxResult = calculateOrderTax(
+      enrichedItems,
+      {
+        taxEnabled: business.TaxEnabled,
+        taxRate: business.TaxRate
+      },
+      { discountPercent: pct, discountValue: val }
+    );
 
     res.json({
       success: true,
       data: {
         currency: business.Currency || 'USD',
+        grossSubtotal: taxResult.grossSubtotal,
         subtotal: taxResult.subtotal,
+        discountType: taxResult.discountType,
+        discountPercent: taxResult.discountPercent,
+        discountAmount: taxResult.discountAmount,
         taxRate: taxResult.taxRate,
         taxAmount: taxResult.taxAmount,
         totalAmount: taxResult.totalAmount,
@@ -264,6 +286,8 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
   body('customerPhone').optional().trim(),
   body('userId').optional().isInt().withMessage('Valid user ID if provided'),
   body('prescriptionId').optional().isInt({ min: 1 }).withMessage('Valid prescription ID if provided'),
+  body('discountPercent').optional({ nullable: true }).isFloat({ min: 0, max: 100 }).withMessage('Discount percentage must be between 0 and 100'),
+  body('discountValue').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('Discount value must be non-negative'),
   body('notes').optional().trim()
 ], async (req, res) => {
   const connection = await pool.getConnection();
@@ -287,8 +311,20 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
       customerPhone = null,
       userId = null,
       prescriptionId = null,
+      discountPercent = 0,
+      discountValue = 0,
       notes = null
     } = req.body;
+
+    const cleanDiscountPct = parseFloat(discountPercent) || 0;
+    const cleanDiscountVal = parseFloat(discountValue) || 0;
+    if (cleanDiscountPct > 0 && cleanDiscountVal > 0) {
+      connection.release();
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot apply both percentage discount and fixed value discount at the same time'
+      });
+    }
 
     await connection.beginTransaction();
 
@@ -429,23 +465,30 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
       }
     }
 
-    // 4. Calculate Tax using Centralized Tax Engine
-    const taxResult = calculateOrderTax(cartItemsWithDetails, {
-      taxEnabled: business.TaxEnabled,
-      taxRate: business.TaxRate
-    });
+    // 4. Calculate Tax & Discount using Centralized Tax Engine
+    const taxResult = calculateOrderTax(
+      cartItemsWithDetails,
+      {
+        taxEnabled: business.TaxEnabled,
+        taxRate: business.TaxRate
+      },
+      { discountPercent: cleanDiscountPct, discountValue: cleanDiscountVal }
+    );
 
     const currency = business.Currency || 'USD';
 
     // 5. Create Orders record (Source = 'POS', Status = 'Delivered', PaymentStatus = 'Paid')
     const [orderResult] = await connection.query(
       `INSERT INTO Orders 
-       (BusinessId, UserId, Status, Source, Subtotal, TaxRate, TaxAmount, TotalAmount, Currency, DeliveryAddress, CustomerName, CustomerPhone, PaymentMethod, PaymentStatus, PrescriptionId, CreatedBy, Notes)
-       VALUES (?, ?, 'Delivered', 'POS', ?, ?, ?, ?, ?, 'Counter Sale (POS)', ?, ?, ?, 'Paid', ?, ?, ?)`,
+       (BusinessId, UserId, Status, Source, Subtotal, DiscountType, DiscountPercent, DiscountAmount, TaxRate, TaxAmount, TotalAmount, Currency, DeliveryAddress, CustomerName, CustomerPhone, PaymentMethod, PaymentStatus, PrescriptionId, CreatedBy, Notes)
+       VALUES (?, ?, 'Delivered', 'POS', ?, ?, ?, ?, ?, ?, ?, ?, 'Counter Sale (POS)', ?, ?, ?, 'Paid', ?, ?, ?)`,
       [
         businessId,
         effectiveUserId,
         taxResult.subtotal,
+        taxResult.discountType,
+        taxResult.discountPercent,
+        taxResult.discountAmount,
         taxResult.taxRate,
         taxResult.taxAmount,
         taxResult.totalAmount,
@@ -461,11 +504,11 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
 
     const orderId = orderResult.insertId;
 
-    // 6. Insert OrderItems with net Subtotal and TaxAmount, deduct stock, log inventory
+    // 6. Insert OrderItems with net Subtotal, DiscountAmount and TaxAmount, deduct stock, log inventory
     for (const line of taxResult.items) {
       await connection.query(
-        `INSERT INTO OrderItems (BusinessId, OrderId, MedicineId, Quantity, Price, CostPrice, Subtotal, TaxAmount, IsTaxable, PriceIncludesTax)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO OrderItems (BusinessId, OrderId, MedicineId, Quantity, Price, CostPrice, Subtotal, DiscountAmount, TaxAmount, IsTaxable, PriceIncludesTax)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           businessId,
           orderId,
@@ -474,6 +517,7 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
           line.price,
           line.costPrice,
           line.lineSubtotal, // Net pre-tax subtotal for revenue tracking
+          line.lineDiscount || 0,
           line.lineTax,
           line.isTaxable,
           line.priceIncludesTax
@@ -538,7 +582,11 @@ router.post('/pos', authenticateToken, requireTenant, requireBusinessAccess, [
         status: 'Delivered',
         paymentStatus: 'Paid',
         paymentMethod,
+        grossSubtotal: taxResult.grossSubtotal,
         subtotal: taxResult.subtotal,
+        discountType: taxResult.discountType,
+        discountPercent: taxResult.discountPercent,
+        discountAmount: taxResult.discountAmount,
         taxRate: taxResult.taxRate,
         taxAmount: taxResult.taxAmount,
         totalAmount: taxResult.totalAmount,

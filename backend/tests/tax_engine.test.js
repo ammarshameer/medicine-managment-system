@@ -144,4 +144,31 @@ describe('MMS Centralized Tax Engine Unit Tests', () => {
 
     console.log('NYC 8.875% Tax Result:', { tax: result.taxAmount, total: result.totalAmount });
   });
+
+  test('5. Applies percentage discount before USA exclusive tax', () => {
+    const items = [{ medicineId: 1, name: 'Test Med', price: 100, quantity: 1, isTaxable: true, priceIncludesTax: false }];
+    const res = calculateOrderTax(items, { taxEnabled: true, taxRate: 0.10 }, { discountPercent: 10 });
+    expect(res.discountType).toBe('percent');
+    expect(res.discountAmount).toBe(10);
+    expect(res.subtotal).toBe(90);
+    expect(res.taxAmount).toBe(9);
+    expect(res.totalAmount).toBe(99);
+  });
+
+  test('6. Applies fixed value discount before UAE inclusive VAT extraction', () => {
+    const items = [{ medicineId: 1, name: 'UAE Med', price: 105, quantity: 2, isTaxable: true, priceIncludesTax: true }];
+    const res = calculateOrderTax(items, { taxEnabled: true, taxRate: 0.05 }, { discountValue: 105 });
+    expect(res.discountType).toBe('value');
+    expect(res.discountAmount).toBe(105);
+    expect(res.subtotal).toBe(100);
+    expect(res.taxAmount).toBe(5);
+    expect(res.totalAmount).toBe(105);
+  });
+
+  test('7. Rejects simultaneous percentage and fixed value discounts', () => {
+    const items = [{ medicineId: 1, name: 'Test Med', price: 100, quantity: 1, isTaxable: true, priceIncludesTax: false }];
+    expect(() =>
+      calculateOrderTax(items, { taxEnabled: true, taxRate: 0.08 }, { discountPercent: 10, discountValue: 5 })
+    ).toThrow(/Cannot apply both/);
+  });
 });
