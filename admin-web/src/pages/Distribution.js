@@ -13,7 +13,8 @@ import {
   X,
   Wallet,
   Calendar,
-  BookOpen
+  BookOpen,
+  RotateCcw
 } from 'lucide-react';
 import { useCurrency, formatCurrency } from '../utils/formatCurrency';
 import { useTranslation } from '../i18n';
@@ -23,7 +24,7 @@ export const Distribution = () => {
   const { currency, format } = useCurrency();
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState('wholesale'); // 'wholesale' | 'batches' | 'ledger'
+  const [activeTab, setActiveTab] = useState('wholesale'); // 'wholesale' | 'batches' | 'ledger' | 'returns'
 
   // Wholesale invoice form state
   const [customerId, setCustomerId] = useState('');
@@ -55,6 +56,30 @@ export const Distribution = () => {
   const [paymentForm, setPaymentForm] = useState({ amount: '', paymentMethod: 'Bank Transfer', referenceNo: '', notes: '' });
   const [ledgerAccountId, setLedgerAccountId] = useState(null);
 
+  // Purchase Return (Vendor Debit Note) & Sales Return (Customer Credit Note) modals
+  const [prModalOpen, setPrModalOpen] = useState(false);
+  const [prForm, setPrForm] = useState({
+    vendorId: '',
+    medicineId: '',
+    batchId: '',
+    quantity: '',
+    unitCost: '',
+    reason: 'Defective / Damaged',
+    notes: ''
+  });
+  const [srModalOpen, setSrModalOpen] = useState(false);
+  const [srForm, setSrForm] = useState({
+    customerId: '',
+    medicineId: '',
+    batchId: '',
+    quantity: '',
+    unitPrice: '',
+    conditionStatus: 'Defective',
+    restock: false,
+    reason: '',
+    notes: ''
+  });
+
   // Queries
   const { data: medicines = [] } = useQuery(
     'dist-medicines',
@@ -67,6 +92,19 @@ export const Distribution = () => {
   const { data: batches = [], isLoading: batchesLoading } = useQuery(
     'dist-batches',
     () => axios.get('/api/distribution/batches').then(res => res.data.data.batches || [])
+  );
+  const { data: vendors = [] } = useQuery(
+    'dist-vendors',
+    () => axios.get('/api/vendors?limit=100').then(res => res.data.data.vendors || []),
+    { retry: false }
+  );
+  const { data: purchaseReturns = [] } = useQuery(
+    'dist-purchase-returns',
+    () => axios.get('/api/distribution/purchase-returns').then(res => res.data.data.returns || [])
+  );
+  const { data: salesReturns = [] } = useQuery(
+    'dist-sales-returns',
+    () => axios.get('/api/distribution/sales-returns').then(res => res.data.data.returns || [])
   );
   const { data: ledgerData } = useQuery(
     ['dist-ledger', ledgerAccountId],
@@ -133,6 +171,61 @@ export const Distribution = () => {
       onError: (err) => toast.error(err.response?.data?.message || 'Failed to record payment')
     }
   );
+
+  const createPurchaseReturnMutation = useMutation(
+    (payload) => axios.post('/api/distribution/purchase-returns', payload),
+    {
+      onSuccess: (res) => {
+        toast.success(res.data.message || 'Purchase Return recorded');
+        setPrModalOpen(false);
+        setPrForm({ vendorId: '', medicineId: '', batchId: '', quantity: '', unitCost: '', reason: 'Defective / Damaged', notes: '' });
+        queryClient.invalidateQueries('dist-purchase-returns');
+        queryClient.invalidateQueries('dist-batches');
+        queryClient.invalidateQueries('dist-medicines');
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to record purchase return')
+    }
+  );
+
+  const updatePrStatusMutation = useMutation(
+    ({ id, status }) => axios.patch(`/api/distribution/purchase-returns/${id}/status`, { status }),
+    {
+      onSuccess: () => {
+        toast.success('Claim status updated');
+        queryClient.invalidateQueries('dist-purchase-returns');
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to update status')
+    }
+  );
+
+  const createSalesReturnMutation = useMutation(
+    (payload) => axios.post('/api/distribution/sales-returns', payload),
+    {
+      onSuccess: (res) => {
+        toast.success(res.data.message || 'Sales Return & Credit Note issued');
+        setSrModalOpen(false);
+        setSrForm({ customerId: '', medicineId: '', batchId: '', quantity: '', unitPrice: '', conditionStatus: 'Defective', restock: false, reason: '', notes: '' });
+        queryClient.invalidateQueries('dist-sales-returns');
+        queryClient.invalidateQueries('dist-accounts');
+        queryClient.invalidateQueries('dist-batches');
+        queryClient.invalidateQueries('dist-medicines');
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to record sales return')
+    }
+  );
+
+  const openReturnFromBatch = (batch) => {
+    setPrForm({
+      vendorId: vendors[0]?.id ? String(vendors[0].id) : '',
+      medicineId: String(batch.medicineId),
+      batchId: String(batch.id),
+      quantity: String(batch.quantityRemaining),
+      unitCost: String(batch.unitCost || ''),
+      reason: batch.expiryStatus === 'Expired' ? 'Expired' : batch.expiryStatus === 'Near-Expiry' ? 'Near-Expiry' : 'Defective / Damaged',
+      notes: ''
+    });
+    setPrModalOpen(true);
+  };
 
   const handleWsItemChange = (idx, field, value) => {
     const next = [...wsItems];
@@ -210,6 +303,13 @@ export const Distribution = () => {
             className={`px-3 py-2 rounded-lg transition-colors ${activeTab === 'ledger' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-600'}`}
           >
             {t('Credit Ledger')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('returns')}
+            className={`px-3 py-2 rounded-lg transition-colors ${activeTab === 'returns' ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-600'}`}
+          >
+            {t('Returns')} ({purchaseReturns.length + salesReturns.length})
           </button>
         </div>
       </div>
@@ -440,6 +540,7 @@ export const Distribution = () => {
                     <th className="px-4 py-3">{t('Status')}</th>
                     <th className="px-4 py-3 text-end">{t('Remaining')}</th>
                     <th className="px-4 py-3 text-end">{t('Unit Cost')}</th>
+                    <th className="px-4 py-3 text-end">{t('Action')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -461,6 +562,17 @@ export const Distribution = () => {
                       </td>
                       <td className="px-4 py-3 text-end font-bold">{b.quantityRemaining} {b.baseUnit}</td>
                       <td className="px-4 py-3 text-end">{format(b.unitCost)}</td>
+                      <td className="px-4 py-3 text-end">
+                        {b.quantityRemaining > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openReturnFromBatch(b)}
+                            className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold inline-flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" /> {t('Return')}
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -540,6 +652,290 @@ export const Distribution = () => {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB 4: PURCHASE RETURNS (VENDOR DEBIT NOTES) & SALES RETURNS (CUSTOMER CREDIT NOTES) */}
+      {activeTab === 'returns' && (
+        <div className="space-y-6">
+          {/* Purchase Returns (Return to Vendor) */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+            <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-amber-600" />
+                  {t('Purchase Returns (Return to Vendor / Debit Notes)')}
+                </h2>
+                <p className="text-[11px] text-gray-500">
+                  {t('Track defective, near-expiry, or expired pieces returned to suppliers & claim status')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrModalOpen(true)}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> {t('New Purchase Return')}
+              </button>
+            </div>
+            {purchaseReturns.length === 0 ? (
+              <div className="p-8 text-center text-xs text-gray-500">{t('No purchase returns recorded yet.')}</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-gray-200 text-xs text-start">
+                  <thead className="bg-gray-50 uppercase text-gray-500 font-semibold">
+                    <tr>
+                      <th className="px-4 py-3">{t('Debit Note #')}</th>
+                      <th className="px-4 py-3">{t('Vendor')}</th>
+                      <th className="px-4 py-3">{t('Medicine / Batch')}</th>
+                      <th className="px-4 py-3">{t('Reason')}</th>
+                      <th className="px-4 py-3 text-end">{t('Qty')}</th>
+                      <th className="px-4 py-3 text-end">{t('Claim Amount')}</th>
+                      <th className="px-4 py-3 text-end">{t('Claim Status')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {purchaseReturns.map((pr) => (
+                      <tr key={pr.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 font-mono font-bold text-gray-900">{pr.returnNumber}</td>
+                        <td className="px-4 py-3 font-semibold">{pr.vendorName}</td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-gray-900">{pr.medicineName}</div>
+                          {pr.batchNumber && <div className="text-[11px] font-mono text-blue-700">{pr.batchNumber}</div>}
+                        </td>
+                        <td className="px-4 py-3">{pr.reason}</td>
+                        <td className="px-4 py-3 text-end font-bold">{pr.quantity} {pr.baseUnit}</td>
+                        <td className="px-4 py-3 text-end font-bold text-amber-800">{format(pr.totalClaimAmount)}</td>
+                        <td className="px-4 py-3 text-end">
+                          <select
+                            value={pr.status}
+                            onChange={(e) => updatePrStatusMutation.mutate({ id: pr.id, status: e.target.value })}
+                            className="px-2 py-1 text-xs border border-gray-300 rounded-md bg-white font-semibold"
+                          >
+                            <option value="Pending">{t('Pending')}</option>
+                            <option value="Approved">{t('Approved')}</option>
+                            <option value="Credited">{t('Credited')}</option>
+                            <option value="Replaced">{t('Replaced')}</option>
+                            <option value="Rejected">{t('Rejected')}</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Sales Returns (Customer Credit Notes) */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+            <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-emerald-600" />
+                  {t('Sales Returns (B2B Customer Credit Notes)')}
+                </h2>
+                <p className="text-[11px] text-gray-500">
+                  {t('Defective / near-expiry returns are quarantined automatically; Credit Note reduces customer balance')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSrModalOpen(true)}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> {t('New Sales Return')}
+              </button>
+            </div>
+            {salesReturns.length === 0 ? (
+              <div className="p-8 text-center text-xs text-gray-500">{t('No sales returns recorded yet.')}</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-gray-200 text-xs text-start">
+                  <thead className="bg-gray-50 uppercase text-gray-500 font-semibold">
+                    <tr>
+                      <th className="px-4 py-3">{t('Credit Note #')}</th>
+                      <th className="px-4 py-3">{t('Customer')}</th>
+                      <th className="px-4 py-3">{t('Medicine / Batch')}</th>
+                      <th className="px-4 py-3">{t('Condition')}</th>
+                      <th className="px-4 py-3 text-end">{t('Qty')}</th>
+                      <th className="px-4 py-3 text-end">{t('Credit Issued')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {salesReturns.map((sr) => (
+                      <tr key={sr.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 font-mono font-bold text-gray-900">{sr.returnNumber}</td>
+                        <td className="px-4 py-3 font-semibold">{sr.customerName}</td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-gray-900">{sr.medicineName}</div>
+                          {sr.batchNumber && <div className="text-[11px] font-mono text-blue-700">{sr.batchNumber}</div>}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            sr.restocked ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                          }`}>
+                            {sr.conditionStatus} ({sr.restocked ? t('Restocked') : t('Quarantined')})
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-end font-bold">{sr.quantity} {sr.baseUnit}</td>
+                        <td className="px-4 py-3 text-end font-bold text-emerald-700">-{format(sr.totalCreditAmount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* New Purchase Return Modal */}
+      {prModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createPurchaseReturnMutation.mutate({
+                vendorId: parseInt(prForm.vendorId, 10),
+                medicineId: parseInt(prForm.medicineId, 10),
+                ...(prForm.batchId ? { batchId: parseInt(prForm.batchId, 10) } : {}),
+                quantity: parseInt(prForm.quantity, 10),
+                ...(prForm.unitCost !== '' ? { unitCost: parseFloat(prForm.unitCost) } : {}),
+                reason: prForm.reason,
+                notes: prForm.notes || null
+              });
+            }}
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="font-bold text-base text-gray-900">{t('Purchase Return (Vendor Debit Note)')}</h3>
+              <button type="button" onClick={() => setPrModalOpen(false)}><X className="w-5 h-5 text-gray-400" /></button>
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">{t('Vendor')} *</label>
+              <select required value={prForm.vendorId} onChange={(e) => setPrForm({ ...prForm, vendorId: e.target.value })} className="w-full px-3 py-2 border rounded-lg bg-white">
+                <option value="">{t('-- Select Vendor --')}</option>
+                {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">{t('Medicine')} *</label>
+              <select required value={prForm.medicineId} onChange={(e) => setPrForm({ ...prForm, medicineId: e.target.value, batchId: '' })} className="w-full px-3 py-2 border rounded-lg bg-white">
+                <option value="">{t('-- Select Medicine --')}</option>
+                {medicines.map((m) => <option key={m.id} value={m.id}>{m.name} (Stock: {m.stock})</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">{t('Batch (Optional — deducts directly from batch)')}</label>
+              <select value={prForm.batchId} onChange={(e) => setPrForm({ ...prForm, batchId: e.target.value })} className="w-full px-3 py-2 border rounded-lg bg-white">
+                <option value="">{t('-- No Specific Batch --')}</option>
+                {batches.filter((b) => String(b.medicineId) === String(prForm.medicineId) && b.quantityRemaining > 0).map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.batchNumber} (Exp: {String(b.expiryDate).slice(0, 10)} • Rem: {b.quantityRemaining})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="font-semibold block mb-1">{t('Return Qty (Pieces)')} *</label>
+                <input required type="number" min="1" value={prForm.quantity} onChange={(e) => setPrForm({ ...prForm, quantity: e.target.value })} className="w-full px-3 py-2 border rounded-lg font-bold" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">{t('Unit Cost')} ({currency})</label>
+                <input type="number" step="0.01" min="0" value={prForm.unitCost} onChange={(e) => setPrForm({ ...prForm, unitCost: e.target.value })} className="w-full px-3 py-2 border rounded-lg" />
+              </div>
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">{t('Return Reason')}</label>
+              <select value={prForm.reason} onChange={(e) => setPrForm({ ...prForm, reason: e.target.value })} className="w-full px-3 py-2 border rounded-lg bg-white">
+                <option value="Defective / Damaged">{t('Defective / Damaged')}</option>
+                <option value="Near-Expiry">{t('Near-Expiry')}</option>
+                <option value="Expired">{t('Expired')}</option>
+                <option value="Recalled">{t('Recalled')}</option>
+                <option value="Wrong Item">{t('Wrong Item')}</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPrModalOpen(false)} className="px-4 py-2 rounded-lg bg-gray-100 font-semibold">{t('Cancel')}</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-amber-600 text-white font-bold">{t('Submit Purchase Return')}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* New Sales Return Modal */}
+      {srModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createSalesReturnMutation.mutate({
+                customerId: parseInt(srForm.customerId, 10),
+                medicineId: parseInt(srForm.medicineId, 10),
+                ...(srForm.batchId ? { batchId: parseInt(srForm.batchId, 10) } : {}),
+                quantity: parseInt(srForm.quantity, 10),
+                ...(srForm.unitPrice !== '' ? { unitPrice: parseFloat(srForm.unitPrice) } : {}),
+                conditionStatus: srForm.conditionStatus,
+                restock: srForm.conditionStatus === 'Sellable' ? srForm.restock : false,
+                reason: srForm.reason || null,
+                notes: srForm.notes || null
+              });
+            }}
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="font-bold text-base text-gray-900">{t('Sales Return (Customer Credit Note)')}</h3>
+              <button type="button" onClick={() => setSrModalOpen(false)}><X className="w-5 h-5 text-gray-400" /></button>
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">{t('B2B Customer')} *</label>
+              <select required value={srForm.customerId} onChange={(e) => setSrForm({ ...srForm, customerId: e.target.value })} className="w-full px-3 py-2 border rounded-lg bg-white">
+                <option value="">{t('-- Select Customer --')}</option>
+                {accounts.map((a) => <option key={a.userId} value={a.userId}>{a.name} (Bal: {format(a.currentBalance)})</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">{t('Medicine')} *</label>
+              <select required value={srForm.medicineId} onChange={(e) => {
+                const m = medicines.find((x) => String(x.id) === e.target.value);
+                setSrForm({ ...srForm, medicineId: e.target.value, unitPrice: m ? String(m.tradePrice ?? m.price) : '' });
+              }} className="w-full px-3 py-2 border rounded-lg bg-white">
+                <option value="">{t('-- Select Medicine --')}</option>
+                {medicines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="font-semibold block mb-1">{t('Return Qty (Pieces)')} *</label>
+                <input required type="number" min="1" value={srForm.quantity} onChange={(e) => setSrForm({ ...srForm, quantity: e.target.value })} className="w-full px-3 py-2 border rounded-lg font-bold" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">{t('Credit Price / Piece')} ({currency})</label>
+                <input type="number" step="0.01" min="0" value={srForm.unitPrice} onChange={(e) => setSrForm({ ...srForm, unitPrice: e.target.value })} className="w-full px-3 py-2 border rounded-lg" />
+              </div>
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">{t('Item Condition')}</label>
+              <select value={srForm.conditionStatus} onChange={(e) => setSrForm({ ...srForm, conditionStatus: e.target.value, restock: e.target.value === 'Sellable' })} className="w-full px-3 py-2 border rounded-lg bg-white">
+                <option value="Defective">{t('Defective (Quarantine — Do Not Restock)')}</option>
+                <option value="Near-Expiry">{t('Near-Expiry (Quarantine)')}</option>
+                <option value="Expired">{t('Expired (Quarantine)')}</option>
+                <option value="Sellable">{t('Sellable (Can Restock)')}</option>
+              </select>
+            </div>
+            {srForm.conditionStatus === 'Sellable' && (
+              <label className="flex items-center gap-2 font-semibold text-gray-700">
+                <input type="checkbox" checked={srForm.restock} onChange={(e) => setSrForm({ ...srForm, restock: e.target.checked })} />
+                {t('Add returned sellable pieces back to inventory stock')}
+              </label>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setSrModalOpen(false)} className="px-4 py-2 rounded-lg bg-gray-100 font-semibold">{t('Cancel')}</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">{t('Issue Credit Note')}</button>
+            </div>
+          </form>
         </div>
       )}
 
