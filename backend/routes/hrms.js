@@ -22,11 +22,13 @@ router.use(authenticateToken, requireTenant, requireMenuAccess('hrms'));
  * Return the list of configurable sidebar/module menus for employee access control
  */
 router.get('/menus', (req, res) => {
+  const allowedSet = new Set(req.user.businessEnabledFeatures || AVAILABLE_MENUS.map((m) => m.key));
+  const menus = AVAILABLE_MENUS.filter((m) => allowedSet.has(m.key));
   res.json({
     success: true,
     data: {
-      menus: AVAILABLE_MENUS,
-      defaultStaffMenus: DEFAULT_STAFF_MENUS
+      menus,
+      defaultStaffMenus: DEFAULT_STAFF_MENUS.filter((k) => allowedSet.has(k))
     }
   });
 });
@@ -90,7 +92,7 @@ router.get('/employees', [
           username: emp.Username || null,
           phone: emp.Phone,
           role: emp.Role,
-          menuAccess: getEffectiveMenuAccess(emp),
+          menuAccess: getEffectiveMenuAccess(emp, req.user.businessEnabledFeatures),
           customMenuAccess: parseMenuAccess(emp.MenuAccess),
           designation: emp.Designation,
           department: emp.Department,
@@ -209,6 +211,10 @@ router.post('/employees', [
     } catch (err) {
       connection.release();
       return res.status(400).json({ success: false, message: err.message });
+    }
+    if (Array.isArray(cleanMenuAccess) && Array.isArray(req.user.businessEnabledFeatures)) {
+      const allowedSet = new Set(req.user.businessEnabledFeatures);
+      cleanMenuAccess = cleanMenuAccess.filter((k) => allowedSet.has(k));
     }
     const menuAccessJson = role === 'BUSINESS_OWNER'
       ? null
@@ -493,6 +499,10 @@ router.put('/employees/:id', [
         await connection.rollback();
         connection.release();
         return res.status(400).json({ success: false, message: err.message });
+      }
+      if (Array.isArray(cleanMenuAccess) && Array.isArray(req.user.businessEnabledFeatures)) {
+        const allowedSet = new Set(req.user.businessEnabledFeatures);
+        cleanMenuAccess = cleanMenuAccess.filter((k) => allowedSet.has(k));
       }
       const effectiveRole = req.body.role || null;
       userUpdates.push('MenuAccess = ?');

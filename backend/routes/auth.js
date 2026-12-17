@@ -5,7 +5,7 @@ const { body, validationResult } = require('express-validator');
 const { query } = require('../config/database');
 const { authenticateToken } = require('../middleware/auth');
 const { isValidPhone } = require('../utils/validators');
-const { parseMenuAccess, getEffectiveMenuAccess } = require('../utils/menuAccess');
+const { parseMenuAccess, getBusinessEnabledFeatures, getEffectiveMenuAccess } = require('../utils/menuAccess');
 const router = express.Router();
 
 // Register endpoint for customers (with business code)
@@ -232,15 +232,17 @@ router.post('/login', [
 
     // Load tenant business configuration if user belongs to a business
     let businessConfig = null;
+    let businessEnabledFeaturesRaw = null;
     if (user.BusinessId) {
       const bizRows = await query(
         `SELECT BusinessId, BusinessName, BusinessCode, Country, Currency, TaxEnabled, TaxRate, 
-                TaxRegistrationNumber, LicenseNumber, LicenseAuthority, Locale, Timezone, PharmacistInChargeName 
+                TaxRegistrationNumber, LicenseNumber, LicenseAuthority, Locale, Timezone, PharmacistInChargeName, EnabledFeatures 
          FROM Businesses WHERE BusinessId = ?`,
         [user.BusinessId]
       );
       if (bizRows.length > 0) {
         const b = bizRows[0];
+        businessEnabledFeaturesRaw = b.EnabledFeatures;
         businessConfig = {
           id: b.BusinessId,
           name: b.BusinessName,
@@ -254,7 +256,8 @@ router.post('/login', [
           licenseAuthority: b.LicenseAuthority,
           locale: b.Locale || 'en-US',
           timezone: b.Timezone || 'America/New_York',
-          pharmacistInChargeName: b.PharmacistInChargeName
+          pharmacistInChargeName: b.PharmacistInChargeName,
+          enabledFeatures: getBusinessEnabledFeatures(b.EnabledFeatures)
         };
       }
     }
@@ -271,7 +274,7 @@ router.post('/login', [
           username: user.Username || null,
           phone: user.Phone,
           role: user.Role,
-          menuAccess: getEffectiveMenuAccess(user),
+          menuAccess: getEffectiveMenuAccess(user, businessEnabledFeaturesRaw),
           customMenuAccess: parseMenuAccess(user.MenuAccess),
           isActive: user.IsActive,
           business: businessConfig
@@ -431,15 +434,17 @@ router.get('/verify', async (req, res) => {
 
     const user = users[0];
     let businessConfig = null;
+    let businessEnabledFeaturesRaw = null;
     if (user.BusinessId) {
       const bizRows = await query(
         `SELECT BusinessId, BusinessName, BusinessCode, Country, Currency, TaxEnabled, TaxRate, 
-                TaxRegistrationNumber, LicenseNumber, LicenseAuthority, Locale, Timezone, PharmacistInChargeName 
+                TaxRegistrationNumber, LicenseNumber, LicenseAuthority, Locale, Timezone, PharmacistInChargeName, EnabledFeatures 
          FROM Businesses WHERE BusinessId = ?`,
         [user.BusinessId]
       );
       if (bizRows.length > 0) {
         const b = bizRows[0];
+        businessEnabledFeaturesRaw = b.EnabledFeatures;
         businessConfig = {
           id: b.BusinessId,
           name: b.BusinessName,
@@ -453,7 +458,8 @@ router.get('/verify', async (req, res) => {
           licenseAuthority: b.LicenseAuthority,
           locale: b.Locale || 'en-US',
           timezone: b.Timezone || 'America/New_York',
-          pharmacistInChargeName: b.PharmacistInChargeName
+          pharmacistInChargeName: b.PharmacistInChargeName,
+          enabledFeatures: getBusinessEnabledFeatures(b.EnabledFeatures)
         };
       }
     }
@@ -470,7 +476,7 @@ router.get('/verify', async (req, res) => {
           username: user.Username || null,
           phone: user.Phone,
           role: user.Role,
-          menuAccess: getEffectiveMenuAccess(user),
+          menuAccess: getEffectiveMenuAccess(user, businessEnabledFeaturesRaw),
           customMenuAccess: parseMenuAccess(user.MenuAccess),
           isActive: user.IsActive,
           business: businessConfig

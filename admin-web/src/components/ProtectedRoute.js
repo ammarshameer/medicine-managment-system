@@ -19,14 +19,16 @@ export const ProtectedRoute = ({ children, allowedRoles, menuKey }) => {
     return <Navigate to="/login" replace />;
   }
 
-  // Menu-based access check for tenant pages configured by the Business Owner.
+  // Menu-based access check for tenant pages:
+  // - Platform admins (SUPER_ADMIN with active business / SUPPORT) always pass.
+  // - BUSINESS_OWNER passes if Super Admin enabled `menuKey` for the business.
+  // - STAFF passes if both Super Admin enabled `menuKey` AND BO granted it.
   if (menuKey && user) {
     const isPlatformRole = user.role === 'SUPER_ADMIN' || user.role === 'SUPPORT';
     const permitted =
-      user.role === 'BUSINESS_OWNER' ||
       user.role === 'SUPPORT' ||
       (isPlatformRole && Boolean(activeBusinessId)) ||
-      (user.role === 'STAFF' && userHasMenuAccess(user, menuKey));
+      ((user.role === 'BUSINESS_OWNER' || user.role === 'STAFF') && userHasMenuAccess(user, menuKey));
 
     if (!permitted) {
       return <Navigate to={getDefaultHomePath(user, activeBusinessId)} replace />;

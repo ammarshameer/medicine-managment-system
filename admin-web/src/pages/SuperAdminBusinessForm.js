@@ -15,6 +15,7 @@ import {
   FileCheck
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { MENU_DEFINITIONS, ALL_MENU_KEYS } from '../utils/menuAccess';
 
 const COUNTRY_DEFAULTS = {
   'United States': { currency: 'USD', taxEnabled: true, taxRate: 0.0825, locale: 'en-US', timezone: 'America/New_York', licenseAuthority: 'State Board of Pharmacy / DEA' },
@@ -52,7 +53,8 @@ const { businessId } = useParams();
     timezone: 'America/New_York',
     subscriptionPlan: 'Basic',
     status: 'Active',
-    password: ''
+    password: '',
+    enabledFeatures: [...ALL_MENU_KEYS]
   });
 
   const [errors, setErrors] = useState({});
@@ -64,27 +66,33 @@ const { businessId } = useParams();
     { 
       enabled: isEdit,
       onSuccess: (data) => {
+        const biz = data?.business || data || {};
+        const loadedFeatures = Array.isArray(biz.enabledFeatures)
+          ? biz.enabledFeatures
+          : (Array.isArray(data?.enabledFeatures) ? data.enabledFeatures : [...ALL_MENU_KEYS]);
         setFormData({
-          businessName: data.BusinessName || '',
-          businessCode: data.BusinessCode || '',
-          ownerName: data.OwnerName || '',
-          email: data.Email || '',
-          phone: data.Phone || '',
-          address: data.Address || '',
-          city: data.City || '',
-          state: data.State || '',
-          country: data.Country || 'United States',
-          currency: data.Currency || 'USD',
-          taxEnabled: data.TaxEnabled !== false && data.TaxEnabled !== 0,
-          taxRate: data.TaxRate !== undefined ? parseFloat(data.TaxRate) : 0.0825,
-          taxRegistrationNumber: data.TaxRegistrationNumber || '',
-          licenseNumber: data.LicenseNumber || '',
-          licenseAuthority: data.LicenseAuthority || '',
-          pharmacistInChargeName: data.PharmacistInChargeName || '',
-          locale: data.Locale || 'en-US',
-          timezone: data.Timezone || 'America/New_York',
-          subscriptionPlan: data.SubscriptionPlan || 'Basic',
-          status: data.Status || 'Active'
+          businessName: biz.BusinessName || '',
+          businessCode: biz.BusinessCode || '',
+          ownerName: biz.OwnerName || '',
+          email: biz.Email || '',
+          phone: biz.Phone || '',
+          address: biz.Address || '',
+          city: biz.City || '',
+          state: biz.State || '',
+          country: biz.Country || 'United States',
+          currency: biz.Currency || 'USD',
+          taxEnabled: biz.TaxEnabled !== false && biz.TaxEnabled !== 0,
+          taxRate: biz.TaxRate !== undefined ? parseFloat(biz.TaxRate) : 0.0825,
+          taxRegistrationNumber: biz.TaxRegistrationNumber || '',
+          licenseNumber: biz.LicenseNumber || '',
+          licenseAuthority: biz.LicenseAuthority || '',
+          pharmacistInChargeName: biz.PharmacistInChargeName || '',
+          locale: biz.Locale || 'en-US',
+          timezone: biz.Timezone || 'America/New_York',
+          subscriptionPlan: biz.SubscriptionPlan || 'Basic',
+          status: biz.Status || 'Active',
+          password: '',
+          enabledFeatures: loadedFeatures
         });
       }
     }
@@ -190,6 +198,19 @@ const { businessId } = useParams();
     }
   };
 
+  const toggleFeature = (featureKey) => {
+    setFormData((prev) => {
+      const current = prev.enabledFeatures || [];
+      const exists = current.includes(featureKey);
+      return {
+        ...prev,
+        enabledFeatures: exists
+          ? current.filter((k) => k !== featureKey)
+          : [...current, featureKey]
+      };
+    });
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
 
@@ -217,7 +238,8 @@ const { businessId } = useParams();
       locale: formData.locale,
       timezone: formData.timezone,
       subscriptionPlan: formData.subscriptionPlan,
-      status: formData.status
+      status: formData.status,
+      enabledFeatures: formData.enabledFeatures
     };
 
     if (!isEdit && formData.password) {
@@ -629,6 +651,74 @@ const { businessId } = useParams();
               </select>
             </div>
           </div>
+        </div>
+
+        {/* Section 5: Feature Permissions for Business Owner */}
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 pb-3 border-b border-gray-100">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-indigo-600" />
+              <div>
+                <h2 className="text-lg font-bold text-gray-800">{t('Feature Permissions (Business Owner Access)')}</h2>
+                <p className="text-xs text-gray-500">
+                  {t('Select which features and menus this Business Owner (and their staff) are allowed to access.')}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setFormData((prev) => ({ ...prev, enabledFeatures: [...ALL_MENU_KEYS] }))}
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold"
+              >
+                {t('Select All')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormData((prev) => ({ ...prev, enabledFeatures: ['dashboard', 'pos', 'medicines', 'orders', 'prescriptions', 'inventory'] }))}
+                className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 font-semibold"
+              >
+                {t('Core POS & Stock')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormData((prev) => ({ ...prev, enabledFeatures: [] }))}
+                className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 font-semibold"
+              >
+                {t('Clear All')}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {MENU_DEFINITIONS.map((menu) => {
+              const checked = (formData.enabledFeatures || []).includes(menu.key);
+              return (
+                <label
+                  key={menu.key}
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border cursor-pointer transition-colors ${
+                    checked
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
+                      : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleFeature(menu.key)}
+                      className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span className="text-sm font-semibold">{t(menu.label)}</span>
+                  </div>
+                  <span className="text-[11px] text-gray-500">{t(menu.group)}</span>
+                </label>
+              );
+            })}
+          </div>
+          <p className="text-xs text-gray-500 mt-3">
+            {t('Enabled:')} {(formData.enabledFeatures || []).length} / {MENU_DEFINITIONS.length} {t('features')}
+          </p>
         </div>
 
         {/* Action Buttons */}

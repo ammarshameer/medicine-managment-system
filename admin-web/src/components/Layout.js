@@ -61,10 +61,13 @@ export const Layout = ({ children }) => {
     { key: 'settings', name: t('Settings'), href: '/settings', icon: SettingsIcon },
   ];
 
-  // Dynamic navigation for Staff based on Business Owner's granted menu access
-  const staffAllowedMenus = getUserMenuAccess(user);
+  // Dynamic navigation based on Super Admin business features & BO employee permissions
+  const userAllowedMenus = getUserMenuAccess(user);
+  const ownerFilteredNavigation = businessOwnerNavigation.filter((item) =>
+    userAllowedMenus.includes(item.key)
+  );
   const staffNavigation = businessOwnerNavigation
-    .filter((item) => staffAllowedMenus.includes(item.key))
+    .filter((item) => userAllowedMenus.includes(item.key))
     .map((item) => (item.key === 'users' ? { ...item, name: t('Customers') } : item));
 
   // Navigation for Super Admin
@@ -80,7 +83,7 @@ export const Layout = ({ children }) => {
     { name: t('Platform Console'), href: '/super-admin/dashboard', icon: Building2 }
   ];
 
-  let navigation = businessOwnerNavigation;
+  let navigation = ownerFilteredNavigation;
   if (user?.role === 'SUPER_ADMIN') {
     navigation = activeBusinessId ? platformTenantNavigation : superAdminNavigation;
   } else if (user?.role === 'SUPPORT') {

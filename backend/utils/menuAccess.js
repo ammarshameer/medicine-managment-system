@@ -1,4 +1,6 @@
-// Centralized menu permission definitions and helpers for Business Owner -> Employee access control.
+// Centralized menu/feature permission definitions and helpers for:
+//   Super Admin -> Business (Businesses.EnabledFeatures)
+//   Business Owner -> Employee (Users.MenuAccess, capped by Businesses.EnabledFeatures)
 
 const AVAILABLE_MENUS = [
   { key: 'dashboard', label: 'Dashboard', group: 'Operations', defaultForStaff: true },
@@ -20,7 +22,7 @@ const AVAILABLE_MENUS = [
 const ALL_MENU_KEYS = AVAILABLE_MENUS.map((m) => m.key);
 const VALID_MENU_SET = new Set(ALL_MENU_KEYS);
 const DEFAULT_STAFF_MENUS = AVAILABLE_MENUS.filter((m) => m.defaultForStaff).map((m) => m.key);
-const FULL_ACCESS_ROLES = ['BUSINESS_OWNER', 'SUPER_ADMIN', 'SUPPORT'];
+const PLATFORM_FULL_ACCESS_ROLES = ['SUPER_ADMIN', 'SUPPORT'];
 
 function parseMenuAccess(raw) {
   if (raw === null || raw === undefined) return null;
@@ -46,21 +48,47 @@ function parseMenuAccess(raw) {
   return clean;
 }
 
-function getEffectiveMenuAccess(user) {
+// Returns the list of feature keys enabled for a business.
+// NULL means all features enabled (backwards compatible with existing tenants).
+function getBusinessEnabledFeatures(rawEnabledFeatures) {
+  const parsed = parseMenuAccess(rawEnabledFeatures);
+  return parsed !== null ? parsed : [...ALL_MENU_KEYS];
+}
+
+function getEffectiveMenuAccess(user, businessEnabledFeaturesRaw) {
   if (!user) return [];
   const role = user.Role || user.role;
-  if (FULL_ACCESS_ROLES.includes(role)) {
+  if (PLATFORM_FULL_ACCESS_ROLES.includes(role)) {
     return [...ALL_MENU_KEYS];
   }
+
+  const rawBizFeatures =
+    businessEnabledFeaturesRaw !== undefined
+      ? businessEnabledFeaturesRaw
+      : (user.BusinessEnabledFeatures !== undefined
+          ? user.BusinessEnabledFeatures
+          : user.businessEnabledFeatures);
+  const bizFeatures = getBusinessEnabledFeatures(rawBizFeatures);
+
+  if (role === 'BUSINESS_OWNER') {
+    return bizFeatures;
+  }
+
   if (role === 'STAFF') {
     const custom = parseMenuAccess(user.MenuAccess !== undefined ? user.MenuAccess : user.menuAccess);
-    return custom !== null ? custom : [...DEFAULT_STAFF_MENUS];
+    const staffBase = custom !== null ? custom : DEFAULT_STAFF_MENUS;
+    const bizSet = new Set(bizFeatures);
+    return staffBase.filter((key) => bizSet.has(key));
   }
+
   return [];
 }
 
 function hasMenuAccess(user, menuKey) {
   if (!user || !menuKey) return false;
+  if (Array.isArray(user.menuAccess)) {
+    return user.menuAccess.includes(menuKey);
+  }
   return getEffectiveMenuAccess(user).includes(menuKey);
 }
 
@@ -68,7 +96,7 @@ function sanitizeMenuAccessInput(input) {
   if (input === undefined) return undefined;
   if (input === null) return null;
   if (!Array.isArray(input)) {
-    throw new Error('menuAccess must be an array of menu keys');
+    throw new Error('Feature permissions must be an array of menu keys');
   }
   const seen = new Set();
   const clean = [];
@@ -96,9 +124,9 @@ module.exports = {
   ALL_MENU_KEYS,
   DEFAULT_STAFF_MENUS,
   parseMenuAccess,
+  getBusinessEnabledFeatures,
   getEffectiveMenuAccess,
   hasMenuAccess,
   sanitizeMenuAccessInput,
   normalizeUsername
 };
-

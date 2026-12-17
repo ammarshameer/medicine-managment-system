@@ -31,6 +31,7 @@ CREATE TABLE Businesses (
     Timezone VARCHAR(50) DEFAULT 'America/New_York',
     PharmacistInChargeName VARCHAR(100) NULL,
     SubscriptionPlan ENUM('Free', 'Basic', 'Premium') DEFAULT 'Free',
+    EnabledFeatures JSON NULL,
     Status ENUM('Active', 'Inactive', 'Suspended') DEFAULT 'Active',
     MaxUsers INT DEFAULT 10,
     MaxMedicines INT DEFAULT 100,

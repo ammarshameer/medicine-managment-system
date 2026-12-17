@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { query } = require('../config/database');
-const { parseMenuAccess, getEffectiveMenuAccess, hasMenuAccess } = require('../utils/menuAccess');
+const { parseMenuAccess, getBusinessEnabledFeatures, getEffectiveMenuAccess, hasMenuAccess } = require('../utils/menuAccess');
 
 // Platform administrators can work across tenants. SUPPORT is a hidden role
 // reserved for the platform owner; it is never shown in business user lists.
@@ -38,9 +38,13 @@ const authenticateToken = async (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     
-    // Verify user exists and is active (include BusinessId, Username, MenuAccess for tenant & menu isolation)
+    // Verify user exists and is active (include BusinessId, Username, MenuAccess, and Business EnabledFeatures)
     const users = await query(
-      'SELECT UserId, BusinessId, Name, Email, Username, Role, MenuAccess, IsActive FROM Users WHERE UserId = ?',
+      `SELECT u.UserId, u.BusinessId, u.Name, u.Email, u.Username, u.Role, u.MenuAccess, u.IsActive,
+              b.EnabledFeatures AS BusinessEnabledFeatures
+       FROM Users u
+       LEFT JOIN Businesses b ON u.BusinessId = b.BusinessId
+       WHERE u.UserId = ?`,
       [decoded.userId]
     );
     
@@ -62,7 +66,8 @@ const authenticateToken = async (req, res, next) => {
     req.user.businessId = users[0].BusinessId;
     req.user.username = users[0].Username || null;
     req.user.customMenuAccess = parseMenuAccess(users[0].MenuAccess);
-    req.user.menuAccess = getEffectiveMenuAccess(users[0]);
+    req.user.businessEnabledFeatures = getBusinessEnabledFeatures(users[0].BusinessEnabledFeatures);
+    req.user.menuAccess = getEffectiveMenuAccess(users[0], users[0].BusinessEnabledFeatures);
 
     // A platform admin can select the tenant to operate on with X-Business-Id.
     // The selected id becomes the effective businessId for the rest of the
@@ -189,8 +194,11 @@ const requireCustomer = requireRole(['CUSTOMER']);
 const requireStaff = requireRole(['STAFF']);
 const requireBusinessAccess = requireRole(['BUSINESS_OWNER', 'STAFF', 'SUPER_ADMIN', 'SUPPORT']);
 
-// Menu-based access control: Business Owners & Platform Admins always pass;
-// STAFF pass only if the Business Owner granted them access to `menuKey`.
+// Menu/feature-based access control:
+// - Platform admins (SUPER_ADMIN, SUPPORT) always pass.
+// - BUSINESS_OWNER passes if Super Admin enabled `menuKey` for their business.
+// - STAFF passes if both Super Admin enabled `menuKey` for the business AND the
+//   Business Owner granted `menuKey` to the employee.
 const requireMenuAccess = (menuKey) => {
   return (req, res, next) => {
     if (!req.user) {
@@ -200,15 +208,14 @@ const requireMenuAccess = (menuKey) => {
       });
     }
 
-    if (
-      req.user.Role === 'BUSINESS_OWNER' ||
-      req.user.Role === 'SUPPORT' ||
-      req.user.Role === 'SUPER_ADMIN'
-    ) {
+    if (req.user.Role === 'SUPPORT' || req.user.Role === 'SUPER_ADMIN') {
       return next();
     }
 
-    if (req.user.Role === 'STAFF' && hasMenuAccess(req.user, menuKey)) {
+    if (
+      (req.user.Role === 'BUSINESS_OWNER' || req.user.Role === 'STAFF') &&
+      hasMenuAccess(req.user, menuKey)
+    ) {
       return next();
     }
 

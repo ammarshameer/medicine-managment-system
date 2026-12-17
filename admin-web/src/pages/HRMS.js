@@ -23,16 +23,21 @@ import {
 } from 'lucide-react';
 import { useCurrency } from '../utils/formatCurrency';
 import { useTranslation } from '../i18n';
+import { useAuth } from '../contexts/AuthContext';
 import {
   MENU_DEFINITIONS,
-  ALL_MENU_KEYS,
   DEFAULT_STAFF_MENUS,
-  MENU_PRESETS
+  MENU_PRESETS,
+  getBusinessAllowedMenus
 } from '../utils/menuAccess';
 
 export const HRMS = () => {
   const { t } = useTranslation();
-const { currency, format } = useCurrency();
+  const { user } = useAuth();
+  const allowedMenus = getBusinessAllowedMenus(user);
+  const allowedMenuKeys = allowedMenus.map((m) => m.key);
+  const allowedKeySet = new Set(allowedMenuKeys);
+  const { currency, format } = useCurrency();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('employees'); // 'employees' | 'payroll'
 
@@ -1006,7 +1011,7 @@ const { currency, format } = useCurrency();
                       <div className="flex items-center gap-2 text-[11px]">
                         <button
                           type="button"
-                          onClick={() => setEmpForm((prev) => ({ ...prev, menuAccess: [...ALL_MENU_KEYS] }))}
+                          onClick={() => setEmpForm((prev) => ({ ...prev, menuAccess: [...allowedMenuKeys] }))}
                           className="text-blue-600 hover:underline font-semibold"
                         >
                           {t('Select All')}
@@ -1034,7 +1039,10 @@ const { currency, format } = useCurrency();
                           <button
                             key={preset.id}
                             type="button"
-                            onClick={() => setEmpForm((prev) => ({ ...prev, menuAccess: [...preset.menus] }))}
+                            onClick={() => setEmpForm((prev) => ({
+                              ...prev,
+                              menuAccess: preset.menus.filter((k) => allowedKeySet.has(k))
+                            }))}
                             className="px-2 py-1 rounded-md text-[11px] font-medium bg-gray-100 hover:bg-blue-50 hover:text-blue-700 text-gray-700 transition-colors"
                           >
                             {t(preset.label)}
@@ -1042,7 +1050,7 @@ const { currency, format } = useCurrency();
                         ))}
                       </div>
                       <div className="grid grid-cols-2 gap-1.5 bg-gray-50 p-2.5 rounded-xl border border-gray-200 max-h-48 overflow-y-auto">
-                        {MENU_DEFINITIONS.map((menu) => {
+                        {allowedMenus.map((menu) => {
                           const checked = (empForm.menuAccess || []).includes(menu.key);
                           return (
                             <label

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { formatCurrencyIntl, getCurrencyRevenueRows } from '../utils/formatCurrency';
+import { MENU_DEFINITIONS } from '../utils/menuAccess';
 
 export const SuperAdminBusinessDetails = () => {
   const { t } = useTranslation();
@@ -257,6 +258,29 @@ const { businessId } = useParams();
               {business.LicenseAuthority && (
                 <p className="text-xs text-gray-500 mt-0.5">{t('Authority:')} {business.LicenseAuthority}</p>
               )}
+            </div>
+
+            <div className="pt-3 border-t border-gray-100">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs text-gray-500 font-bold uppercase tracking-wider">{t('Allowed Features')}</p>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/super-admin/businesses/${businessId}/edit`)}
+                  className="text-xs text-blue-600 hover:underline font-semibold"
+                >
+                  {t('Edit Permissions')}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {((business.business?.enabledFeatures || business.enabledFeatures) || MENU_DEFINITIONS.map((m) => m.key)).map((key) => {
+                  const def = MENU_DEFINITIONS.find((m) => m.key === key);
+                  return (
+                    <span key={key} className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold">
+                      {t(def ? def.label : key)}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

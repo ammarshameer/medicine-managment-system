@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
 const { query } = require('../config/database');
 const { authenticateToken, requireSuperAdmin, requireRole } = require('../middleware/auth');
+const { getBusinessEnabledFeatures, sanitizeMenuAccessInput } = require('../utils/menuAccess');
 const router = express.Router();
 
 // Apply authentication and super admin middleware to all routes
@@ -156,10 +157,15 @@ router.get('/businesses', async (req, res) => {
       params
     );
 
+    const enrichedBusinesses = businesses.map((b) => ({
+      ...b,
+      enabledFeatures: getBusinessEnabledFeatures(b.EnabledFeatures)
+    }));
+
     res.json({
       success: true,
       data: {
-        businesses,
+        businesses: enrichedBusinesses,
         pagination: {
           page: parseInt(page),
           limit: parseInt(limit),
@@ -333,10 +339,16 @@ router.get('/businesses/:id', async (req, res) => {
       settingsMap[setting.SettingKey] = setting.SettingValue;
     });
 
+    const businessWithFeatures = {
+      ...business,
+      enabledFeatures: getBusinessEnabledFeatures(business.EnabledFeatures)
+    };
+
     res.json({
       success: true,
       data: {
-        business,
+        business: businessWithFeatures,
+        enabledFeatures: businessWithFeatures.enabledFeatures,
         analytics: {
           customerCount: customerCount[0].count,
           staffCount: staffCount[0].count,
@@ -384,7 +396,8 @@ router.post('/businesses', [
   body('pharmacistInChargeName').optional().trim(),
   body('address').optional(),
   body('city').optional(),
-  body('state').optional()
+  body('state').optional(),
+  body('enabledFeatures').optional({ nullable: true }).isArray().withMessage('enabledFeatures must be an array of feature keys')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -419,6 +432,17 @@ router.post('/businesses', [
       pharmacistInChargeName = null
     } = req.body;
 
+    let cleanEnabledFeatures;
+    try {
+      cleanEnabledFeatures = sanitizeMenuAccessInput(req.body.enabledFeatures);
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    const enabledFeaturesJson =
+      cleanEnabledFeatures === undefined || cleanEnabledFeatures === null
+        ? null
+        : JSON.stringify(cleanEnabledFeatures);
+
     // Check if business code already exists
     const existingBusiness = await query(
       'SELECT BusinessId FROM Businesses WHERE BusinessCode = ?',
@@ -448,13 +472,13 @@ router.post('/businesses', [
     // Create business
     const businessResult = await query(
       `INSERT INTO Businesses 
-       (BusinessName, BusinessCode, OwnerName, Email, Phone, Address, City, State, Country, Currency, TaxEnabled, TaxRate, TaxRegistrationNumber, LicenseNumber, LicenseAuthority, Locale, Timezone, PharmacistInChargeName, SubscriptionPlan, Status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`,
+       (BusinessName, BusinessCode, OwnerName, Email, Phone, Address, City, State, Country, Currency, TaxEnabled, TaxRate, TaxRegistrationNumber, LicenseNumber, LicenseAuthority, Locale, Timezone, PharmacistInChargeName, SubscriptionPlan, EnabledFeatures, Status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`,
       [
         businessName, businessCode, ownerName, email, phone, address || null, city || null, state || null,
         country, currency, taxEnabled ? 1 : 0, parseFloat(taxRate) || 0, taxRegistrationNumber || null,
         licenseNumber || null, licenseAuthority || null, locale || 'en-US', timezone || 'America/New_York',
-        pharmacistInChargeName || null, subscriptionPlan
+        pharmacistInChargeName || null, subscriptionPlan, enabledFeaturesJson
       ]
     );
 
@@ -516,6 +540,7 @@ router.post('/businesses', [
         country,
         currency,
         taxRate,
+        enabledFeatures: getBusinessEnabledFeatures(cleanEnabledFeatures),
         password: ownerPassword
       }
     });
@@ -540,7 +565,8 @@ router.put('/businesses/:id', [
   body('country').optional().trim(),
   body('currency').optional().trim(),
   body('taxRate').optional().isFloat({ min: 0, max: 1 }),
-  body('taxEnabled').optional().isBoolean()
+  body('taxEnabled').optional().isBoolean(),
+  body('enabledFeatures').optional({ nullable: true }).isArray().withMessage('enabledFeatures must be an array of feature keys')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -654,6 +680,16 @@ router.put('/businesses/:id', [
     if (pharmacistInChargeName !== undefined) {
       updates.push('PharmacistInChargeName = ?');
       params.push(pharmacistInChargeName);
+    }
+    if (req.body.enabledFeatures !== undefined) {
+      let cleanEnabledFeatures;
+      try {
+        cleanEnabledFeatures = sanitizeMenuAccessInput(req.body.enabledFeatures);
+      } catch (err) {
+        return res.status(400).json({ success: false, message: err.message });
+      }
+      updates.push('EnabledFeatures = ?');
+      params.push(cleanEnabledFeatures === null ? null : JSON.stringify(cleanEnabledFeatures));
     }
 
     if (updates.length === 0) {
