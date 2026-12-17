@@ -292,6 +292,8 @@ router.post('/', [
         medicineId: item.medicineId,
         purchaseUnit,
         unitsPerPack,
+        batchNumber: item.batchNumber ? String(item.batchNumber).trim().slice(0, 60) : null,
+        expiryDate: item.expiryDate ? String(item.expiryDate).slice(0, 10) : null,
         quantity: qty,
         unitCost: cost,
         subtotal
@@ -308,9 +310,9 @@ router.post('/', [
 
     for (const item of calculatedItems) {
       await connection.query(
-        `INSERT INTO PurchaseOrderItems (PurchaseOrderId, BusinessId, MedicineId, PurchaseUnit, UnitsPerPack, Quantity, UnitCost, Subtotal)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [poId, businessId, item.medicineId, item.purchaseUnit, item.unitsPerPack, item.quantity, item.unitCost, item.subtotal]
+        `INSERT INTO PurchaseOrderItems (PurchaseOrderId, BusinessId, MedicineId, PurchaseUnit, UnitsPerPack, BatchNumber, ExpiryDate, Quantity, UnitCost, Subtotal)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [poId, businessId, item.medicineId, item.purchaseUnit, item.unitsPerPack, item.batchNumber, item.expiryDate, item.quantity, item.unitCost, item.subtotal]
       );
     }
 
@@ -392,7 +394,7 @@ router.post('/:id/receive', async (req, res) => {
 
     // Get line items
     const [items] = await connection.query(
-      `SELECT PurchaseOrderItemId, MedicineId, PurchaseUnit, UnitsPerPack, Quantity, UnitCost, Subtotal
+      `SELECT PurchaseOrderItemId, MedicineId, PurchaseUnit, UnitsPerPack, BatchNumber, ExpiryDate, Quantity, UnitCost, Subtotal
        FROM PurchaseOrderItems
        WHERE PurchaseOrderId = ? AND BusinessId = ?`,
       [poId, businessId]
@@ -459,6 +461,19 @@ router.post('/:id/receive', async (req, res) => {
         `UPDATE PurchaseOrderItems SET TotalPiecesReceived = ? WHERE PurchaseOrderItemId = ?`,
         [addPieces, item.PurchaseOrderItemId]
       );
+
+      // Automatically record a FEFO MedicineBatches row when batch/expiry is provided
+      if (item.BatchNumber || item.ExpiryDate) {
+        const batchNo = item.BatchNumber || `BATCH-${po.OrderNumber}`;
+        const batchExp = item.ExpiryDate
+          ? String(item.ExpiryDate).slice(0, 10)
+          : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        await connection.query(
+          `INSERT INTO MedicineBatches (BusinessId, MedicineId, BatchNumber, ExpiryDate, QuantityReceived, QuantityRemaining, UnitCost, PurchaseOrderId)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [businessId, item.MedicineId, batchNo, batchExp, addPieces, addPieces, Math.round(pieceUnitCost * 100) / 100, poId]
+        );
+      }
 
       // 2. Insert InventoryTransactions record (quantity in pieces, noting bulk conversion)
       const reasonText = unitsPerPack > 1

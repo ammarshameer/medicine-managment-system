@@ -21,6 +21,7 @@ const vendorRoutes = require('./routes/vendors');
 const purchaseOrderRoutes = require('./routes/purchase-orders');
 const hrmsRoutes = require('./routes/hrms');
 const paymentRoutes = require('./routes/payments');
+const distributionRoutes = require('./routes/distribution');
 
 const app = express();
 
@@ -100,6 +101,7 @@ app.use('/api/vendors', vendorRoutes);
 app.use('/api/purchase-orders', purchaseOrderRoutes);
 app.use('/api/hrms', hrmsRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/distribution', distributionRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

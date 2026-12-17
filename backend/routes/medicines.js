@@ -74,6 +74,7 @@ router.get('/', [
         m.Name,
         m.Description,
         m.Price,
+        m.TradePrice,
         m.AverageCost,
         m.Stock,
         m.PurchaseUnit,
@@ -106,6 +107,7 @@ router.get('/', [
           name: medicine.Name,
           description: medicine.Description,
           price: parseFloat(medicine.Price),
+          tradePrice: medicine.TradePrice != null ? parseFloat(medicine.TradePrice) : null,
           averageCost: parseFloat(medicine.AverageCost || 0),
           stock: medicine.Stock,
           purchaseUnit: medicine.PurchaseUnit || 'Box',
@@ -410,7 +412,7 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
 
     // Build dynamic update query
     const allowedFields = [
-      'name', 'categoryId', 'description', 'price', 'stock', 'purchaseUnit', 'baseUnit', 'unitsPerPack',
+      'name', 'categoryId', 'description', 'price', 'tradePrice', 'stock', 'purchaseUnit', 'baseUnit', 'unitsPerPack',
       'expiryDate', 'manufacturer', 'requiresPrescription', 'isActive', 'deaSchedule',
       'uaeClassification', 'isTaxable', 'priceIncludesTax'
     ];
@@ -419,6 +421,7 @@ router.put('/:id', authenticateToken, requireTenant, requireBusinessOwnerAccess,
       categoryId: 'CategoryId',
       description: 'Description',
       price: 'Price',
+      tradePrice: 'TradePrice',
       stock: 'Stock',
       purchaseUnit: 'PurchaseUnit',
       baseUnit: 'BaseUnit',

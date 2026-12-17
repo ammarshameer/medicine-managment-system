@@ -78,6 +78,7 @@ export const Layout = ({ children }) => {
     { key: 'inventory', name: t('Inventory'), href: '/inventory', icon: Package },
     { key: 'vendors', name: t('Vendors'), href: '/vendors', icon: Truck },
     { key: 'purchase-orders', name: t('Purchase Orders'), href: '/purchase-orders', icon: ClipboardList },
+    { key: 'distribution', name: t('Distribution'), href: '/distribution', icon: Package },
     { key: 'hrms', name: t('HRMS & Payroll'), href: '/hrms', icon: UserCheck },
     { key: 'users', name: t('Staff & Users'), href: '/users', icon: Users },
     { key: 'categories', name: t('Categories'), href: '/categories', icon: Tag },

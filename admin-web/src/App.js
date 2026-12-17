@@ -18,6 +18,7 @@ import { Inventory } from './pages/Inventory';
 import { Reports } from './pages/Reports';
 import { Vendors } from './pages/Vendors';
 import { PurchaseOrders } from './pages/PurchaseOrders';
+import { Distribution } from './pages/Distribution';
 import { HRMS } from './pages/HRMS';
 import { Settings } from './pages/Settings';
 import { Compliance } from './pages/Compliance';
@@ -68,6 +69,7 @@ function App() {
                         <Route path="/inventory" element={<ProtectedRoute menuKey="inventory"><Inventory /></ProtectedRoute>} />
                         <Route path="/vendors" element={<ProtectedRoute menuKey="vendors"><Vendors /></ProtectedRoute>} />
                         <Route path="/purchase-orders" element={<ProtectedRoute menuKey="purchase-orders"><PurchaseOrders /></ProtectedRoute>} />
+                        <Route path="/distribution" element={<ProtectedRoute menuKey="distribution"><Distribution /></ProtectedRoute>} />
                         <Route path="/hrms" element={<ProtectedRoute menuKey="hrms"><HRMS /></ProtectedRoute>} />
                         <Route path="/categories" element={<ProtectedRoute menuKey="categories"><Categories /></ProtectedRoute>} />
                         <Route path="/reports" element={<ProtectedRoute menuKey="reports"><Reports /></ProtectedRoute>} />

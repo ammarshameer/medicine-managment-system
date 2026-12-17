@@ -13,6 +13,7 @@ const AVAILABLE_MENUS = [
   { key: 'categories', label: 'Categories', group: 'Catalog & Stock', defaultForStaff: false },
   { key: 'vendors', label: 'Vendors', group: 'Procurement', defaultForStaff: false },
   { key: 'purchase-orders', label: 'Purchase Orders', group: 'Procurement', defaultForStaff: false },
+  { key: 'distribution', label: 'Distribution & Wholesale', group: 'Distribution', defaultForStaff: false },
   { key: 'hrms', label: 'HRMS & Payroll', group: 'Management', defaultForStaff: false },
   { key: 'reports', label: 'Reports', group: 'Finance & Compliance', defaultForStaff: false },
   { key: 'compliance', label: 'Compliance Logs', group: 'Finance & Compliance', defaultForStaff: false },

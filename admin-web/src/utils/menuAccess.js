@@ -11,6 +11,7 @@ export const MENU_DEFINITIONS = [
   { key: 'categories', label: 'Categories', href: '/categories', group: 'Catalog & Stock', defaultForStaff: false },
   { key: 'vendors', label: 'Vendors', href: '/vendors', group: 'Procurement', defaultForStaff: false },
   { key: 'purchase-orders', label: 'Purchase Orders', href: '/purchase-orders', group: 'Procurement', defaultForStaff: false },
+  { key: 'distribution', label: 'Distribution & Wholesale', href: '/distribution', group: 'Distribution', defaultForStaff: false },
   { key: 'hrms', label: 'HRMS & Payroll', href: '/hrms', group: 'Management', defaultForStaff: false },
   { key: 'reports', label: 'Reports', href: '/reports', group: 'Finance & Compliance', defaultForStaff: false },
   { key: 'compliance', label: 'Compliance Logs', href: '/compliance', group: 'Finance & Compliance', defaultForStaff: false },
