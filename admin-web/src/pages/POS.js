@@ -329,7 +329,12 @@ export const POS = () => {
     return effectiveMedicines.filter(med => {
       const matchesSearch = med.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (med.manufacturer && med.manufacturer.toLowerCase().includes(searchTerm.toLowerCase()));
-      const matchesCategory = selectedCategory === 'ALL' || med.category === selectedCategory || med.categoryId === selectedCategory || med.category?.id === selectedCategory;
+      const matchesCategory =
+        selectedCategory === 'ALL' ||
+        med.category === selectedCategory ||
+        med.category?.name === selectedCategory ||
+        String(med.categoryId ?? '') === String(selectedCategory) ||
+        String(med.category?.id ?? '') === String(selectedCategory);
       return matchesSearch && matchesCategory && med.isActive !== false;
     });
   }, [effectiveMedicines, searchTerm, selectedCategory]);
@@ -822,7 +827,9 @@ const isOutOfStock = med.stock <= 0;
                           </h3>
                         </div>
                         <div className="flex items-center gap-1 mt-1 flex-wrap">
-                          <span className="text-[10px] text-gray-500">{med.category || t('General')}</span>
+                          <span className="text-[10px] text-gray-500">
+                            {(typeof med.category === 'object' ? med.category?.name : med.category) || t('General')}
+                          </span>
                           {med.isTaxable === false && (
                             <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-green-50 text-green-700 border border-green-200">
                               {t('Exempt')}

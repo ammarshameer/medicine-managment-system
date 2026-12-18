@@ -1,10 +1,29 @@
 const express = require('express');
+const multer = require('multer');
 const { body, query, validationResult } = require('express-validator');
 const { query: dbQuery } = require('../config/database');
 const { authenticateToken, requireTenant, requireBusinessOwnerAccess, resolveBusinessId } = require('../middleware/auth');
 const { uploadSingle } = require('../middleware/upload');
 const { findMedicineAlternatives } = require('../utils/saltAiFinder');
+const {
+  formatDateCell,
+  buildWorkbookBuffer,
+  buildTemplateBuffer,
+  parseImportBuffer
+} = require('../utils/medicineImportExport');
 const router = express.Router();
+
+const importUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowedExt = /\.(xlsx|xls|csv)$/i;
+    if (allowedExt.test(file.originalname || '')) {
+      return cb(null, true);
+    }
+    cb(new Error('Only .xlsx, .xls, or .csv files are supported'));
+  }
+});
 
 // Get all medicines (authenticated, tenant scoped; SUPER_ADMIN may opt into one business)
 router.get('/', [
@@ -164,6 +183,302 @@ router.get('/alternatives', authenticateToken, requireTenant, async (req, res) =
     return res.status(500).json({ success: false, message: 'Failed to search salt alternatives' });
   }
 });
+
+// Export tenant medicines as Excel (.xlsx) or CSV (.csv)
+router.get('/export', authenticateToken, requireTenant, async (req, res) => {
+  try {
+    const businessId = resolveBusinessId(req);
+    const format = String(req.query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+    const search = String(req.query.search || '').trim();
+    const category = req.query.category ? parseInt(req.query.category, 10) : null;
+
+    let whereClause = 'WHERE m.IsActive = TRUE';
+    const params = [];
+
+    if (businessId) {
+      whereClause += ' AND m.BusinessId = ?';
+      params.push(businessId);
+    }
+    if (Number.isInteger(category) && category > 0) {
+      whereClause += ' AND m.CategoryId = ?';
+      params.push(category);
+    }
+    if (search) {
+      whereClause += ' AND (m.Name LIKE ? OR m.ActiveIngredients LIKE ? OR m.Description LIKE ? OR m.Manufacturer LIKE ?)';
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+    }
+
+    const rows = await dbQuery(`
+      SELECT
+        m.Name,
+        m.ActiveIngredients,
+        c.CategoryName,
+        m.Price,
+        m.TradePrice,
+        m.Stock,
+        m.PurchaseUnit,
+        m.BaseUnit,
+        m.UnitsPerPack,
+        m.ExpiryDate,
+        m.Manufacturer,
+        m.RequiresPrescription,
+        m.DEASchedule,
+        m.UAEClassification,
+        m.IsTaxable,
+        m.PriceIncludesTax,
+        m.Description
+      FROM Medicines m
+      LEFT JOIN Categories c ON m.CategoryId = c.CategoryId
+      ${whereClause}
+      ORDER BY m.Name ASC
+    `, params);
+
+    const exportRows = rows.map((r) => ({
+      name: r.Name,
+      activeIngredients: r.ActiveIngredients || '',
+      category: r.CategoryName || '',
+      price: Number(r.Price || 0),
+      tradePrice: r.TradePrice != null ? Number(r.TradePrice) : '',
+      stock: Number(r.Stock || 0),
+      purchaseUnit: r.PurchaseUnit || 'Box',
+      baseUnit: r.BaseUnit || 'Piece',
+      unitsPerPack: Number(r.UnitsPerPack || 1),
+      expiryDate: formatDateCell(r.ExpiryDate),
+      manufacturer: r.Manufacturer || '',
+      requiresPrescription: r.RequiresPrescription ? 'Yes' : 'No',
+      deaSchedule: r.DEASchedule || 'None',
+      uaeClassification: r.UAEClassification || 'OTC',
+      isTaxable: r.IsTaxable === 0 ? 'No' : 'Yes',
+      priceIncludesTax: r.PriceIncludesTax ? 'Yes' : 'No',
+      description: r.Description || ''
+    }));
+
+    const buffer = buildWorkbookBuffer(exportRows, format, 'Medicines');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const filename = `medicines-export-${dateStamp}.${format}`;
+
+    res.setHeader(
+      'Content-Type',
+      format === 'csv'
+        ? 'text/csv; charset=utf-8'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (error) {
+    console.error('Export medicines error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to export medicines' });
+  }
+});
+
+// Download ready-to-fill Excel (.xlsx) or CSV (.csv) import template
+router.get('/import-template', authenticateToken, requireTenant, (req, res) => {
+  try {
+    const format = String(req.query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+    const buffer = buildTemplateBuffer(format);
+    const filename = `medicines-import-template.${format}`;
+
+    res.setHeader(
+      'Content-Type',
+      format === 'csv'
+        ? 'text/csv; charset=utf-8'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (error) {
+    console.error('Import template error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to generate import template' });
+  }
+});
+
+// Bulk import medicines from Excel (.xlsx / .xls) or CSV (.csv)
+router.post(
+  '/import',
+  authenticateToken,
+  requireTenant,
+  requireBusinessOwnerAccess,
+  (req, res, next) => {
+    importUpload.single('file')(req, res, (err) => {
+      if (err) {
+        return res.status(400).json({ success: false, message: err.message || 'Invalid upload file' });
+      }
+      next();
+    });
+  },
+  async (req, res) => {
+    try {
+      const businessId = resolveBusinessId(req);
+      if (!businessId) {
+        return res.status(400).json({ success: false, message: 'Select a pharmacy/business before importing' });
+      }
+      if (!req.file || !req.file.buffer) {
+        return res.status(400).json({ success: false, message: 'Please upload an Excel (.xlsx/.xls) or CSV (.csv) file' });
+      }
+
+      const mode = String(req.body?.mode || 'upsert').toLowerCase() === 'skip' ? 'skip' : 'upsert';
+      const parsedRows = parseImportBuffer(req.file.buffer);
+      if (parsedRows.length === 0) {
+        return res.status(400).json({ success: false, message: 'The uploaded file has no data rows' });
+      }
+      if (parsedRows.length > 5000) {
+        return res.status(400).json({ success: false, message: 'Maximum 5,000 rows per import. Please split larger files.' });
+      }
+
+      // Preload existing categories and medicines for this tenant
+      const existingCats = await dbQuery(
+        'SELECT CategoryId, CategoryName FROM Categories WHERE BusinessId = ? AND IsActive = TRUE',
+        [businessId]
+      );
+      const categoryMap = new Map(
+        existingCats.map((c) => [String(c.CategoryName).trim().toLowerCase(), c.CategoryId])
+      );
+
+      const existingMeds = await dbQuery(
+        'SELECT MedicineId, Name FROM Medicines WHERE BusinessId = ? AND IsActive = TRUE',
+        [businessId]
+      );
+      const medByName = new Map(
+        existingMeds.map((m) => [String(m.Name).trim().toLowerCase(), m.MedicineId])
+      );
+
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      let categoriesCreated = 0;
+      const errors = [];
+
+      for (const row of parsedRows) {
+        if (!row.name || row.name.length < 2) {
+          errors.push({ row: row.rowNumber, name: row.name || '(blank)', reason: 'Medicine Name is required (min 2 characters)' });
+          skipped++;
+          continue;
+        }
+        if (row.price === null || row.price < 0) {
+          errors.push({ row: row.rowNumber, name: row.name, reason: 'Valid Price (>= 0) is required' });
+          skipped++;
+          continue;
+        }
+
+        // Resolve or auto-create category
+        let categoryId = null;
+        if (row.categoryName) {
+          const catKey = row.categoryName.toLowerCase();
+          if (categoryMap.has(catKey)) {
+            categoryId = categoryMap.get(catKey);
+          } else {
+            const catRes = await dbQuery(
+              'INSERT INTO Categories (BusinessId, CategoryName, Description, IsActive) VALUES (?, ?, ?, TRUE)',
+              [businessId, row.categoryName, `Imported category: ${row.categoryName}`]
+            );
+            categoryId = catRes.insertId;
+            categoryMap.set(catKey, categoryId);
+            categoriesCreated++;
+          }
+        }
+
+        const medKey = row.name.toLowerCase();
+        const existingId = medByName.get(medKey);
+        const tradePrice = row.tradePrice !== null ? row.tradePrice : Math.round(row.price * 0.8 * 100) / 100;
+
+        if (existingId) {
+          if (mode === 'skip') {
+            skipped++;
+            continue;
+          }
+          await dbQuery(
+            `UPDATE Medicines
+             SET CategoryId = COALESCE(?, CategoryId),
+                 ActiveIngredients = COALESCE(?, ActiveIngredients),
+                 Description = COALESCE(?, Description),
+                 Price = ?,
+                 TradePrice = COALESCE(?, TradePrice),
+                 Stock = ?,
+                 PurchaseUnit = ?,
+                 BaseUnit = ?,
+                 UnitsPerPack = ?,
+                 ExpiryDate = COALESCE(?, ExpiryDate),
+                 Manufacturer = COALESCE(?, Manufacturer),
+                 RequiresPrescription = ?,
+                 DEASchedule = ?,
+                 UAEClassification = ?,
+                 IsTaxable = ?,
+                 PriceIncludesTax = ?
+             WHERE MedicineId = ? AND BusinessId = ?`,
+            [
+              categoryId,
+              row.activeIngredients,
+              row.description,
+              row.price,
+              row.tradePrice,
+              row.stock,
+              row.purchaseUnit,
+              row.baseUnit,
+              row.unitsPerPack,
+              row.expiryDate,
+              row.manufacturer,
+              row.requiresPrescription,
+              row.deaSchedule,
+              row.uaeClassification,
+              row.isTaxable,
+              row.priceIncludesTax,
+              existingId,
+              businessId
+            ]
+          );
+          updated++;
+        } else {
+          const insertRes = await dbQuery(
+            `INSERT INTO Medicines
+              (BusinessId, CategoryId, Name, ActiveIngredients, Description, Price, TradePrice, AverageCost,
+               Stock, PurchaseUnit, BaseUnit, UnitsPerPack, ExpiryDate, Manufacturer,
+               RequiresPrescription, DEASchedule, UAEClassification, IsTaxable, PriceIncludesTax, IsActive)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
+            [
+              businessId,
+              categoryId,
+              row.name,
+              row.activeIngredients,
+              row.description,
+              row.price,
+              tradePrice,
+              tradePrice,
+              row.stock,
+              row.purchaseUnit,
+              row.baseUnit,
+              row.unitsPerPack,
+              row.expiryDate,
+              row.manufacturer,
+              row.requiresPrescription,
+              row.deaSchedule,
+              row.uaeClassification,
+              row.isTaxable,
+              row.priceIncludesTax
+            ]
+          );
+          medByName.set(medKey, insertRes.insertId);
+          created++;
+        }
+      }
+
+      return res.json({
+        success: true,
+        message: `Import complete: ${created} added, ${updated} updated, ${skipped} skipped.`,
+        data: {
+          totalRows: parsedRows.length,
+          created,
+          updated,
+          skipped,
+          categoriesCreated,
+          errors: errors.slice(0, 100)
+        }
+      });
+    } catch (error) {
+      console.error('Import medicines error:', error);
+      return res.status(500).json({ success: false, message: error.message || 'Failed to import medicines' });
+    }
+  }
+);
 
 // Get single medicine by ID (authenticated, tenant scoped)
 router.get('/:id', authenticateToken, requireTenant, [

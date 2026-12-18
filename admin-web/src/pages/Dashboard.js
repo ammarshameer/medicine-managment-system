@@ -369,7 +369,9 @@ const { user } = useAuth();
                 <div key={med.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between">
                   <div>
                     <h4 className="text-xs font-bold text-gray-900">{med.name}</h4>
-                    <p className="text-[11px] text-gray-500">{med.manufacturer || med.category}</p>
+                    <p className="text-[11px] text-gray-500">
+                      {med.manufacturer || (typeof med.category === 'object' ? med.category?.name : med.category)}
+                    </p>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700">
