@@ -20,7 +20,7 @@ export const SuperAdminLogin = () => {
 
   const [checkingSession, setCheckingSession] = useState(true);
   const [formData, setFormData] = useState({ email: '', password: '' });
-  const [remember, setRemember] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -95,13 +95,13 @@ export const SuperAdminLogin = () => {
           <div className="space-y-3">
             <div>
               <label htmlFor="platform-email" className="block text-sm font-medium text-gray-700">
-                {t('Email address')}
+                {t('Username or Email address')}
               </label>
               <input
                 id="platform-email"
                 name="email"
-                type="email"
-                autoComplete="email"
+                type="text"
+                autoComplete="username"
                 required
                 value={formData.email}
                 onChange={handleChange}

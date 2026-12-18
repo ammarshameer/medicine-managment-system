@@ -120,12 +120,6 @@ const [formData, setFormData] = useState({
               )}
             </button>
           </div>
-
-          <div className="text-center">
-            <p className="text-sm text-gray-600">
-              {t('Demo credentials: admin@mms.com / admin123')}
-            </p>
-          </div>
         </form>
       </div>
     </div>

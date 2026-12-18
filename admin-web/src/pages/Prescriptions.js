@@ -7,11 +7,10 @@ import {
   Check,
   X,
   Loader2,
-  ChevronLeft,
-  ChevronRight,
   Mail
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { Pagination } from '../components/Pagination';
 
 const statusBadgeClass = (status) => {
   switch (status) {
@@ -30,7 +29,7 @@ export const Prescriptions = () => {
 const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
-  const [limit] = useState(10);
+  const [limit, setLimit] = useState(10);
 
   const { data, isLoading } = useQuery(
     ['prescriptions', page, limit, statusFilter],
@@ -153,29 +152,17 @@ const queryClient = useQueryClient();
           </table>
         )}
 
-        {pagination.pages > 1 && (
-          <div className="bg-white px-6 py-3 flex items-center justify-between border-t border-gray-200">
-            <p className="text-sm text-gray-700">
-              {t('Page')} <span className="font-medium">{page}</span> {t('of')} <span className="font-medium">{pagination.pages}</span>
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="inline-flex items-center px-3 py-1 border border-gray-300 rounded-md text-sm text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-              >
-                <ChevronLeft className="w-4 h-4" /> {t('Prev')}
-              </button>
-              <button
-                onClick={() => setPage(p => Math.min(pagination.pages, p + 1))}
-                disabled={page === pagination.pages}
-                className="inline-flex items-center px-3 py-1 border border-gray-300 rounded-md text-sm text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-              >
-                {t('Next')} <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          currentPage={page}
+          totalPages={pagination.pages}
+          totalRecords={pagination.total}
+          pageSize={limit}
+          onPageChange={setPage}
+          onPerPageChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+        />
       </div>
     </div>
   );

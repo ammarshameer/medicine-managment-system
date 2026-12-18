@@ -99,8 +99,13 @@ export const getCurrencyRevenueRows = (...candidates) => {
  * React hook to get currency code and formatting functions for current tenant
  */
 export const useCurrency = () => {
-  const { user } = useAuth();
-  const currencyCode = user?.business?.currency || user?.business?.Currency || 'USD';
+  const { user, activeBusiness } = useAuth();
+  const currencyCode =
+    activeBusiness?.Currency ||
+    activeBusiness?.currency ||
+    user?.business?.currency ||
+    user?.business?.Currency ||
+    'USD';
   const config = CURRENCY_MAP[currencyCode] || { symbol: `${currencyCode} ` };
 
   const format = (amount) => formatCurrency(amount, currencyCode);

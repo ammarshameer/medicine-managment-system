@@ -19,6 +19,7 @@ import {
   Users as UsersIcon
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { Pagination } from '../components/Pagination';
 
 // Add User / Customer Modal
 const AddUserModal = ({ isStaff, onClose }) => {
@@ -399,7 +400,7 @@ export const Users = () => {
   const [editUser, setEditUser] = useState(null);
   const [passwordUser, setPasswordUser] = useState(null);
   const [page, setPage] = useState(1);
-  const [limit] = useState(10);
+  const [limit, setLimit] = useState(10);
 
   const { data: usersData, isLoading } = useQuery(
     ['users', page, limit, searchQuery, roleFilter],
@@ -614,32 +615,17 @@ export const Users = () => {
         )}
 
         {/* Pagination */}
-        {pagination.pages > 1 && (
-          <div className="bg-white px-6 py-3 flex items-center justify-between border-t border-gray-200">
-            <div className="text-xs text-gray-500">
-              {t('Showing')} <span className="font-bold">{(page - 1) * limit + 1}</span> {t('to')}{' '}
-              <span className="font-bold">{Math.min(page * limit, pagination.total)}</span> {t('of')}{' '}
-              <span className="font-bold">{pagination.total}</span> {t('users')}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="px-3 py-1 border border-gray-300 rounded-md text-xs font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-40"
-              >
-                {t('Previous')}
-              </button>
-              <span className="px-3 text-xs font-bold text-gray-700">{t('Page')} {page} {t('of')} {pagination.pages}</span>
-              <button
-                onClick={() => setPage(p => Math.min(pagination.pages, p + 1))}
-                disabled={page === pagination.pages}
-                className="px-3 py-1 border border-gray-300 rounded-md text-xs font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-40"
-              >
-                {t('Next')}
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          currentPage={page}
+          totalPages={pagination.pages}
+          totalRecords={pagination.total}
+          pageSize={limit}
+          onPageChange={setPage}
+          onPerPageChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* Details Modal */}

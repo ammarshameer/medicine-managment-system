@@ -8,17 +8,16 @@ import {
   Minus,
   AlertTriangle,
   Loader2,
-  ChevronLeft,
-  ChevronRight,
   X
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { Pagination } from '../components/Pagination';
 
 export const Inventory = () => {
   const { t } = useTranslation();
 const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
-  const [limit] = useState(10);
+  const [limit, setLimit] = useState(10);
   const [adjustTarget, setAdjustTarget] = useState(null);
   const [direction, setDirection] = useState('in');
   const [quantity, setQuantity] = useState('');
@@ -149,29 +148,17 @@ const queryClient = useQueryClient();
           </table>
         )}
 
-        {pagination.pages > 1 && (
-          <div className="bg-white px-6 py-3 flex items-center justify-between border-t border-gray-200">
-            <p className="text-sm text-gray-700">
-              {t('Page')} <span className="font-medium">{page}</span> {t('of')} <span className="font-medium">{pagination.pages}</span>
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="inline-flex items-center px-3 py-1 border border-gray-300 rounded-md text-sm text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-              >
-                <ChevronLeft className="w-4 h-4" /> {t('Prev')}
-              </button>
-              <button
-                onClick={() => setPage(p => Math.min(pagination.pages, p + 1))}
-                disabled={page === pagination.pages}
-                className="inline-flex items-center px-3 py-1 border border-gray-300 rounded-md text-sm text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-              >
-                {t('Next')} <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          currentPage={page}
+          totalPages={pagination.pages}
+          totalRecords={pagination.total}
+          pageSize={limit}
+          onPageChange={setPage}
+          onPerPageChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* Adjust Stock Modal */}

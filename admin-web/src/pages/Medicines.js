@@ -10,11 +10,10 @@ import {
   AlertTriangle,
   Package,
   Loader2,
-  ChevronLeft,
-  ChevronRight,
   X
 } from 'lucide-react';
 
+import { Pagination } from '../components/Pagination';
 import { useCurrency } from '../utils/formatCurrency';
 import { useTranslation } from '../i18n';
 
@@ -39,11 +38,12 @@ const emptyForm = {
 
 export const Medicines = () => {
   const { t } = useTranslation();
-const { format } = useCurrency();
-  const [search, setSearch] = useState('');
+  const { format } = useCurrency();
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [category, setCategory] = useState('');
   const [page, setPage] = useState(1);
-  const [limit] = useState(10);
+  const [limit, setLimit] = useState(10);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [selectedMedicine, setSelectedMedicine] = useState(null);
   const [showFormModal, setShowFormModal] = useState(false);
@@ -52,17 +52,18 @@ const { format } = useCurrency();
 
   const queryClient = useQueryClient();
 
-  const { data: medicinesData, isLoading } = useQuery(
-    ['medicines', page, limit, search, category],
+  const { data: medicinesData, isLoading, isFetching } = useQuery(
+    ['medicines', page, limit, appliedSearch, category],
     () => {
       const params = new URLSearchParams({
         page,
         limit,
-        ...(search && { search }),
-        ...(category && category !== 'All Categories' && { category })
+        ...(appliedSearch && { search: appliedSearch }),
+        ...(category && { category })
       });
       return axios.get(`/api/medicines?${params}`).then(res => res.data.data);
-    }
+    },
+    { keepPreviousData: true }
   );
 
   const { data: categoriesData } = useQuery(
@@ -188,10 +189,11 @@ const { format } = useCurrency();
 
   const handleSearch = (e) => {
     e.preventDefault();
+    setAppliedSearch(searchInput.trim());
     setPage(1);
   };
 
-  if (isLoading) {
+  if (isLoading && !medicinesData) {
     return (
       <div className="flex items-center justify-center h-screen">
         <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
@@ -202,7 +204,6 @@ const { format } = useCurrency();
   const medicines = medicinesData?.medicines || [];
   const pagination = medicinesData?.pagination || { total: 0, pages: 0 };
   const categoryOptions = categoriesData || [];
-  const categories = ['All Categories', ...categoryOptions.map(c => c.name)];
   const lowStockCount = medicines.filter(m => m.stock < 10).length;
 
   return (
@@ -230,8 +231,8 @@ const { format } = useCurrency();
               <input
                 type="text"
                 placeholder={t('Search medicines...')}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
                 className="ps-10 pe-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 w-full"
               />
             </div>
@@ -239,26 +240,33 @@ const { format } = useCurrency();
           <div className="sm:w-48">
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setPage(1);
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             >
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat === 'All Categories' ? t('Filter by Category') : cat}
+              <option value="">{t('Filter by Category')}</option>
+              {categoryOptions.map((cat) => (
+                <option key={cat.id} value={String(cat.id)}>
+                  {cat.name}
                 </option>
               ))}
             </select>
           </div>
           <button
             type="submit"
-            className="flex items-center px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+            disabled={isFetching}
+            className="flex items-center px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60 transition-colors"
           >
+            {isFetching && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
             {t('Search')}
           </button>
           <button
             type="button"
             onClick={() => {
-              setSearch('');
+              setSearchInput('');
+              setAppliedSearch('');
               setCategory('');
               setPage(1);
             }}
@@ -398,70 +406,17 @@ const { format } = useCurrency();
         </div>
 
         {/* Pagination */}
-        {pagination.pages > 1 && (
-          <div className="bg-white px-6 py-3 flex items-center justify-between border-t border-gray-200">
-            <div className="flex-1 flex justify-between sm:hidden">
-              <button
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-              >
-                {t('Previous')}
-              </button>
-              <button
-                onClick={() => setPage(p => Math.min(pagination.pages, p + 1))}
-                disabled={page === pagination.pages}
-                className="ms-3 relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-              >
-                {t('Next')}
-              </button>
-            </div>
-            <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-              <div>
-                <p className="text-sm text-gray-700">
-                  {t('Showing')} <span className="font-medium">{(page - 1) * limit + 1}</span> {t('to')}{' '}
-                  <span className="font-medium">{Math.min(page * limit, pagination.total)}</span> {t('of')}{' '}
-                  <span className="font-medium">{pagination.total}</span> {t('results')}
-                </p>
-              </div>
-              <div>
-                <nav className="relative z-0 inline-flex rounded-md shadow-sm gap-0">
-                  <button
-                    onClick={() => setPage(p => Math.max(1, p - 1))}
-                    disabled={page === 1}
-                    className="relative inline-flex items-center px-2 py-2 rounded-s-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  {Array.from({ length: Math.min(5, pagination.pages) }, (_, i) => {
-const pageNum = Math.max(1, page - 2) + i;
-                    if (pageNum > pagination.pages) return null;
-                    return (
-                      <button
-                        key={pageNum}
-                        onClick={() => setPage(pageNum)}
-                        className={`relative inline-flex items-center px-4 py-2 border text-sm font-medium ${
-                          page === pageNum
-                            ? 'z-10 bg-blue-50 border-blue-500 text-blue-600'
-                            : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'
-                        }`}
-                      >
-                        {pageNum}
-                      </button>
-                    );
-                  })}
-                  <button
-                    onClick={() => setPage(p => Math.min(pagination.pages, p + 1))}
-                    disabled={page === pagination.pages}
-                    className="relative inline-flex items-center px-2 py-2 rounded-e-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 disabled:opacity-50"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </nav>
-              </div>
-            </div>
-          </div>
-        )}
+        <Pagination
+          currentPage={page}
+          totalPages={pagination.pages}
+          totalRecords={pagination.total}
+          pageSize={limit}
+          onPageChange={setPage}
+          onPerPageChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* Add / Edit Medicine Modal */}

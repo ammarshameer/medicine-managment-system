@@ -4,18 +4,19 @@ import toast from 'react-hot-toast';
 import {
   ShieldAlert,
   User,
-  Pill,
-  ChevronLeft,
-  ChevronRight
+  Pill
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { Pagination } from '../components/Pagination';
 
 export const Compliance = () => {
   const { t } = useTranslation();
-const [logs, setLogs] = useState([]);
+  const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
+  const [totalRecords, setTotalRecords] = useState(0);
   const [actionFilter, setActionFilter] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -25,7 +26,7 @@ const [logs, setLogs] = useState([]);
       setLoading(true);
       const params = {
         page,
-        limit: 15,
+        limit,
         ...(actionFilter && { action: actionFilter }),
         ...(startDate && endDate && { startDate, endDate })
       };
@@ -33,6 +34,7 @@ const [logs, setLogs] = useState([]);
       if (res.data.success) {
         setLogs(res.data.data.logs || []);
         setTotalPages(res.data.data.pagination?.pages || 1);
+        setTotalRecords(res.data.data.pagination?.total ?? (res.data.data.logs || []).length);
       }
     } catch (error) {
       console.error('Failed to fetch controlled logs:', error);
@@ -40,7 +42,7 @@ const [logs, setLogs] = useState([]);
     } finally {
       setLoading(false);
     }
-  }, [page, actionFilter, startDate, endDate]);
+  }, [page, limit, actionFilter, startDate, endDate]);
 
   useEffect(() => {
     fetchLogs();
@@ -207,29 +209,17 @@ const [logs, setLogs] = useState([]);
         )}
 
         {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="px-6 py-3 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
-            <span className="text-xs text-gray-500">
-              {t('Page')} {page} {t('of')} {totalPages}
-            </span>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="p-1 rounded border border-gray-300 disabled:opacity-40"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="p-1 rounded border border-gray-300 disabled:opacity-40"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          currentPage={page}
+          totalPages={totalPages}
+          totalRecords={totalRecords}
+          pageSize={limit}
+          onPageChange={setPage}
+          onPerPageChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+        />
       </div>
     </div>
   );
