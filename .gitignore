@@ -3,7 +3,6 @@ node_modules/
 **/node_modules/
 admin-web/build/
 backend/uploads/
-mobile-app/package-lock.json
 
 # Local environment / secrets
 .env
